@@ -1,6 +1,6 @@
 """Chinese Rummy: the rules, the deal and the lexicon port ([R30.50] to [R30.55])."""
 
-from contexts.activities.domain.game.config import GameConfig, parse_game_config
+from contexts.activities.domain.game.config import GameConfig, parse_game_config, public_rules
 from contexts.activities.domain.game.deck import Deal, generate_deal, partition_exists, playable_entries
 from contexts.activities.domain.game.engine import (
     canonical_set,
@@ -63,6 +63,7 @@ __all__ = [
     "partition_exists",
     "play",
     "playable_entries",
+    "public_rules",
     "start_game",
     "turn_detail",
     "turn_payload_errors",

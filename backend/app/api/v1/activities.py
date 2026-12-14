@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.activity_games import GameRulesOut
 from app.api.v1.deps import (
     PaginationParams,
     assert_project_owner,
@@ -213,6 +214,8 @@ class ActivityTypePublicOut(BaseModel):
     # them approving a payload without knowing what carries it. `None` means the
     # type is individual-only, which is what the participant surface branches on.
     group_config: dict[str, Any] | None = None
+    # The rules of a game type, which is what selects the board over the form.
+    game: GameRulesOut | None = None
 
 
 class ActivityValidatorOut(BaseModel):

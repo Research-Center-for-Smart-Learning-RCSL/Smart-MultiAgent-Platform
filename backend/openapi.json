@@ -1254,6 +1254,16 @@
       "ActivityTypePublicOut": {
         "description": "The participant rendering contract (R30.26): identity, key, display\nname, payload schema, and the consent fraction \u2014 and nothing else. No\n`validator_config`, which is confidential to Project Owners (R30.25).\nReachable through the room-access chain, never through project membership.",
         "properties": {
+          "game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameRulesOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "group_config": {
             "anyOf": [
               {

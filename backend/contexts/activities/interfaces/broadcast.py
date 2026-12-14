@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from contexts.activities.domain.game import public_rules
 from contexts.activities.domain.models import (
     ActivationNotice,
     ActivityActivation,
@@ -67,7 +68,9 @@ def activity_type_public_payload(activity_type: ActivityType) -> dict[str, Any]:
     Identity, key, display name, payload schema and the consent fraction — never
     ``validator_config``, which is confidential to Project Owners ([R30.25]).
     ``group_config`` is on the other side of that line by Q-3: a participant is
-    asked to vote against the threshold it carries, so it is theirs to see.
+    asked to vote against the threshold it carries, so it is theirs to see. So are
+    the rules of a game type: the board is chosen by their presence and the rules
+    are shown on it, while the lexicon key and the deal sizes are not.
 
     The single authority for this projection. ``ActivityTypePublicOut`` in the route
     layer is constructed **from** this dict rather than beside it, so the HTTP
@@ -80,6 +83,7 @@ def activity_type_public_payload(activity_type: ActivityType) -> dict[str, Any]:
         "name": activity_type.name,
         "payload_schema": activity_type.payload_schema,
         "group_config": activity_type.group_config,
+        "game": public_rules(activity_type.game_config),
     }
 
 

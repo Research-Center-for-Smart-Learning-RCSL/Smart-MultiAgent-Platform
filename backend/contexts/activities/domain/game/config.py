@@ -26,6 +26,10 @@ MAX_DISMANTLES_CEILING = 99
 DEFAULT_RACK_SIZE = 8
 DEFAULT_PILE_SIZE = 6
 
+# What a participant may be shown of a type's rules. The deal sizes and the lexicon
+# key stay out: they are operator tuning, and the sizes are visible in play anyway.
+PUBLIC_RULE_KEYS = ("unit", "min_set_size", "max_dismantles", "turn_seconds")
+
 _REQUIRED = ("unit", "min_set_size", "turn_seconds", "lexicon")
 _OPTIONAL = ("max_dismantles", "rack_size", "pile_size")
 
@@ -59,6 +63,17 @@ class GameConfig:
             "pile_size": self.pile_size,
             "lexicon": self.lexicon,
         }
+
+
+def public_rules(game_config: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The participant-visible rules of a stored ``game_config``; ``None`` for a worksheet.
+
+    Projects without re-validating: the config was checked when the type was
+    registered, and a realtime payload must not be lost to a parse error.
+    """
+    if not game_config:
+        return None
+    return {key: game_config.get(key) for key in PUBLIC_RULE_KEYS}
 
 
 def parse_game_config(raw: Any) -> GameConfig:
