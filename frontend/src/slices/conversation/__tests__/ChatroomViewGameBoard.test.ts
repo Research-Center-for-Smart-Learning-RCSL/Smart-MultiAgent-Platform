@@ -96,9 +96,14 @@ async function startGameRound(wrapper: Awaited<ReturnType<typeof mount>>) {
 }
 
 describe('opening the board', () => {
-  it('offers a way in from the Activity tab, and nothing to fill in', async () => {
+  it('selects the Activity tab when the round starts and offers a way in, with nothing to fill in', async () => {
     const wrapper = await startGameRound(await mount())
 
+    const selected = wrapper
+      .findAll('[role="tab"]')
+      .filter((tab) => tab.attributes('aria-selected') === 'true')
+      .map((tab) => tab.text())
+    expect(selected).toEqual(['activities.panel.tab'])
     expect(wrapper.find('[data-testid="game-open"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="board-stub"]').exists()).toBe(false)
   })
@@ -132,6 +137,11 @@ describe('opening the board', () => {
     expect(board.exists()).toBe(true)
     expect(board.props('showHeader')).toBe(false)
     expect(wrapper.find('[role="dialog"] [data-testid="board-stub"]').exists()).toBe(true)
+    // `lg` is the drawer size that spans the whole screen on a phone.
+    const drawer = wrapper
+      .findAllComponents({ name: 'SDrawer' })
+      .find((d) => d.props('title') === 'activities.game.board')
+    expect(drawer?.props('size')).toBe('lg')
     expect(wrapper.get('section.chatroom').classes()).not.toContain('chatroom--canvas-open')
     // The people drawer that held the button gives way to the board.
     expect(wrapper.find('[data-testid="game-open"]').exists()).toBe(false)

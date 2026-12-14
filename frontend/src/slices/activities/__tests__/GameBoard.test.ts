@@ -99,6 +99,80 @@ describe('what a seated player sees', () => {
   })
 })
 
+describe('the turn clock', () => {
+  afterEach(() => vi.useRealTimers())
+
+  async function mountAt(secondsAhead: number): Promise<VueWrapper> {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(new Date('2026-12-14T10:00:00Z'))
+    getGameMock.mockResolvedValue(
+      buildGameState({ turn_deadline: new Date(Date.now() + secondsAhead * 1000).toISOString() }),
+    )
+    return mountBoard()
+  }
+
+  it('counts down as the turn runs', async () => {
+    const w = await mountAt(45)
+    expect(w.get('[data-testid="game-clock"]').text()).toBe('45 s left')
+
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect(w.get('[data-testid="game-clock"]').text()).toBe('40 s left')
+    expect(w.get('[data-testid="game-clock"]').classes()).not.toContain('game-board__clock--low')
+  })
+
+  it('warns when ten seconds are left', async () => {
+    const w = await mountAt(12)
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(w.get('[data-testid="game-clock"]').text()).toBe('10 s left')
+    expect(w.get('[data-testid="game-clock"]').classes()).toContain('game-board__clock--low')
+  })
+
+  it('says time is up rather than showing a negative count', async () => {
+    const w = await mountAt(3)
+
+    await vi.advanceTimersByTimeAsync(6000)
+
+    expect(w.get('[data-testid="game-clock"]').text()).toBe('Time is up')
+  })
+
+  it('shows no clock once the game is over', async () => {
+    getGameMock.mockResolvedValue(buildGameState({ status: 'finished', end_reason: 'time_up' }))
+    const w = await mountBoard()
+
+    expect(w.find('[data-testid="game-clock"]').exists()).toBe(false)
+  })
+})
+
+describe('keyboard operation', () => {
+  // jsdom does not turn Enter or Space into a click, so the claim is made where it
+  // can be: every control is a native button that is not removed from the tab order,
+  // which is what makes the browser do it. Playwright covers the real key presses.
+  it('makes every tile and control a native, tabbable button', async () => {
+    const w = await mountBoard()
+
+    const controls = w.findAll('button')
+    expect(controls.length).toBeGreaterThan(8)
+    for (const control of controls) {
+      expect(control.element.tagName).toBe('BUTTON')
+      expect(control.element.getAttribute('type')).toBe('button')
+      expect(control.attributes('tabindex')).toBeUndefined()
+    }
+  })
+
+  it('tells a screen reader which tiles are selected and what each one is', async () => {
+    const w = await mountBoard()
+    const target = rackTile(w, 'Tile 日')
+    expect(target.attributes('aria-pressed')).toBe('false')
+
+    await target.trigger('click')
+
+    expect(rackTile(w, 'Tile 日').attributes('aria-pressed')).toBe('true')
+    expect(rackTile(w, 'Tile 月').attributes('aria-pressed')).toBe('false')
+  })
+})
+
 describe('out of turn', () => {
   it('disables every tile and every control', async () => {
     getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
