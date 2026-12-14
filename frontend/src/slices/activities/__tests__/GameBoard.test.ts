@@ -1,0 +1,292 @@
+// The board as a participant meets it ([R30.50] to [R30.55], AC-14).
+//
+// The real English bundle is merged into the shared i18n so assertions read what a
+// person reads, including the names and counts a bare key would hide. The api module
+// is mocked; each test states what the server answered.
+
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@shared/errors'
+import { i18n } from '@shared/i18n'
+import { buildGameState, renderView } from '../../../../tests/utils'
+import en from '../locales/en.json'
+import GameBoard from '../components/GameBoard.vue'
+
+const getGameMock = vi.hoisted(() => vi.fn())
+const playMock = vi.hoisted(() => vi.fn())
+const drawMock = vi.hoisted(() => vi.fn())
+vi.mock('../api', () => ({
+  getActivityGame: getGameMock,
+  playActivityGame: playMock,
+  drawActivityGame: drawMock,
+}))
+
+const ROOM = 'c1'
+const NAMES = { u_amy: 'Amy', u_bob: 'Bob', g_cat: 'Cat' }
+let mounted: VueWrapper | null = null
+
+async function mountBoard(props: Record<string, unknown> = {}): Promise<VueWrapper> {
+  mounted = await renderView(GameBoard, {
+    props: { chatroomId: ROOM, activationId: 'act_1', participantNames: NAMES, ...props },
+  })
+  await flushPromises()
+  return mounted
+}
+
+function problem(code: string, extra: Record<string, unknown> = {}): ApiError {
+  return new ApiError({ type: `https://smap.local/problems/${code}`, title: 'Rule', status: 422, ...extra })
+}
+
+/** A tile in the player's hand. Faces repeat across the board (the table holds two
+ *  木 and so does the rack), so a lookup by face alone would find the wrong one. */
+function rackTile(w: VueWrapper, label: string) {
+  const found = w
+    .get('[data-testid="game-rack"]')
+    .findAll('button.game-tile')
+    .find((b) => b.attributes('aria-label') === label)
+  if (!found) throw new Error(`no tile in hand labelled ${label}`)
+  return found
+}
+
+beforeAll(() => {
+  i18n.global.locale.value = 'en'
+  i18n.global.mergeLocaleMessage('en', en)
+})
+
+beforeEach(() => {
+  getGameMock.mockResolvedValue(buildGameState())
+})
+
+afterEach(() => {
+  mounted?.unmount()
+  mounted = null
+  getGameMock.mockReset()
+  playMock.mockReset()
+  drawMock.mockReset()
+})
+
+describe('what a seated player sees', () => {
+  it('shows the table, their own tiles, whose turn it is and the rules in force', async () => {
+    const w = await mountBoard()
+
+    expect(w.get('[data-testid="game-turn"]').text()).toBe('Your turn')
+    expect(w.findAll('[data-testid="game-set"]')).toHaveLength(1)
+    expect(w.get('[data-testid="game-rack"]').findAll('button.game-tile')).toHaveLength(4)
+    expect(w.text()).toContain('Pile: 5')
+    expect(w.text()).toContain('Sets taken apart: 0 of 2')
+    expect(w.text()).toContain('A set needs at least 2 tiles')
+    expect(w.text()).toContain('Tiles are character parts')
+  })
+
+  it('names everyone by their display name, with a count and never their tiles', async () => {
+    const w = await mountBoard()
+
+    const seats = w.findAll('.game-board__seat').map((s) => s.text())
+    expect(seats).toEqual(['Amy: 6 left', 'Bob (you): 4 left', 'Cat: 7 left'])
+  })
+
+  it('falls back to a numbered player for someone it has no name for', async () => {
+    const w = await mountBoard({ participantNames: {} })
+
+    expect(w.findAll('.game-board__seat').map((s) => s.text())).toContain('Player 1: 6 left')
+  })
+
+  it('says whose turn it is when it is not theirs', async () => {
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    const w = await mountBoard()
+
+    expect(w.get('[data-testid="game-turn"]').text()).toBe('Waiting for Amy')
+  })
+})
+
+describe('out of turn', () => {
+  it('disables every tile and every control', async () => {
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    const w = await mountBoard()
+
+    for (const button of w.findAll('button.game-tile')) expect(button.attributes('disabled')).toBeDefined()
+    for (const id of ['game-new-set', 'game-return', 'game-reset', 'game-play', 'game-draw']) {
+      expect(w.get(`[data-testid="${id}"]`).attributes('disabled'), id).toBeDefined()
+    }
+    expect(w.find('[data-testid="game-add-to-set"]').exists()).toBe(false)
+  })
+})
+
+describe('arranging and playing', () => {
+  it('builds a play from selected tiles and sends the whole table on the version it was built on', async () => {
+    const w = await mountBoard()
+    playMock.mockResolvedValue(
+      buildGameState({
+        version: 4,
+        seat: 2,
+        table: [[{ id: 10, value: '木' }, { id: 11, value: '木' }, { id: 2, value: '木' }]],
+        my_rack: [{ id: 1, value: '亻' }, { id: 3, value: '日' }, { id: 4, value: '月' }],
+      }),
+    )
+
+    await rackTile(w, 'Tile 木').trigger('click')
+    expect(rackTile(w, 'Tile 木').attributes('aria-pressed')).toBe('true')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+    await w.get('[data-testid="game-play"]').trigger('click')
+    await flushPromises()
+
+    expect(playMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]])
+    expect(w.get('[data-testid="game-turn"]').text()).toBe('Waiting for Cat')
+  })
+
+  it('keeps play disabled until something from the hand is on the table, and says why', async () => {
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-play"]').attributes('disabled')).toBeDefined()
+
+    await rackTile(w, 'Tile 日').trigger('click')
+    await w.get('[data-testid="game-new-set"]').trigger('click')
+
+    expect(w.get('[data-testid="game-hint"]').text()).toBe('Every set needs at least 2 tiles.')
+    expect(w.get('[data-testid="game-play"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('shows tiles taken from the table as loose until they are placed again', async () => {
+    const w = await mountBoard()
+
+    await w.get('[data-testid="game-take-apart"]').trigger('click')
+
+    const loose = w.get('[data-testid="game-loose"]')
+    expect(loose.findAll('button.game-tile')).toHaveLength(2)
+    expect(w.find('[data-testid="game-set"]').exists()).toBe(false)
+  })
+
+  it('starts the turn over', async () => {
+    const w = await mountBoard()
+    await rackTile(w, 'Tile 日').trigger('click')
+    await w.get('[data-testid="game-new-set"]').trigger('click')
+    expect(w.findAll('[data-testid="game-set"]')).toHaveLength(2)
+
+    await w.get('[data-testid="game-reset"]').trigger('click')
+
+    expect(w.findAll('[data-testid="game-set"]')).toHaveLength(1)
+    expect(w.get('[data-testid="game-rack"]').findAll('button.game-tile')).toHaveLength(4)
+  })
+
+  it('draws', async () => {
+    const w = await mountBoard()
+    drawMock.mockResolvedValue(buildGameState({ version: 4, seat: 2 }))
+
+    await w.get('[data-testid="game-draw"]').trigger('click')
+    await flushPromises()
+
+    expect(drawMock).toHaveBeenCalledWith(ROOM, 3)
+  })
+
+  it('offers a pass instead of a draw once the pile is empty', async () => {
+    getGameMock.mockResolvedValue(buildGameState({ pile_count: 0 }))
+    const w = await mountBoard()
+
+    expect(w.get('[data-testid="game-draw"]').text()).toBe('Pass')
+    expect(w.text()).toContain('The pile is empty')
+  })
+})
+
+describe('when the server says no', () => {
+  it('shows the translated reason, marks the set to blame and keeps the arrangement', async () => {
+    const w = await mountBoard()
+    playMock.mockRejectedValue(problem('activities/game-invalid-set', { set_index: 0 }))
+    await rackTile(w, 'Tile 木').trigger('click')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+
+    await w.get('[data-testid="game-play"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-testid="game-error"]').text()).toBe('That set is not a word. Rearrange it and try again.')
+    expect(w.get('[data-testid="game-set"]').classes()).toContain('game-board__set--bad')
+    expect(w.get('[data-testid="game-set"]').findAll('button.game-tile')).toHaveLength(3)
+  })
+
+  it('does not echo an unrecognised server message to the player', async () => {
+    const w = await mountBoard()
+    playMock.mockRejectedValue(new ApiError({
+      type: 'https://smap.local/problems/activities/game-something-new',
+      title: 'x',
+      status: 500,
+      detail: 'SELECT secret FROM somewhere',
+    }))
+    await rackTile(w, 'Tile 木').trigger('click')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+
+    await w.get('[data-testid="game-play"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-testid="game-error"]').text()).toBe('The move could not be sent. Try again.')
+    expect(w.html()).not.toContain('SELECT secret')
+  })
+})
+
+describe('someone with no seat', () => {
+  it('watches the table and cannot move', async () => {
+    getGameMock.mockResolvedValue(buildGameState({ my_seat: null, my_rack: null }))
+    const w = await mountBoard()
+
+    expect(w.find('[data-testid="game-watching"]').exists()).toBe(true)
+    expect(w.find('[data-testid="game-rack"]').exists()).toBe(false)
+    expect(w.find('[data-testid="game-play"]').exists()).toBe(false)
+    expect(w.findAll('button.game-tile')).toHaveLength(0)
+    expect(w.findAll('.game-board__plain-tile')).toHaveLength(2)
+  })
+})
+
+describe('a finished game', () => {
+  it.each([
+    ['all_racks_empty', 'Every tile was played. The team cleared the game.'],
+    ['stalled', 'No one could play and the pile ran out, so the game stopped.'],
+    ['time_up', "The round's time ran out."],
+    ['ended', 'The round was ended.'],
+  ] as const)('says why it ended: %s', async (reason, line) => {
+    getGameMock.mockResolvedValue(buildGameState({ status: 'finished', end_reason: reason }))
+    const w = await mountBoard()
+
+    expect(w.get('[data-testid="game-finished"]').text()).toBe(line)
+    expect(w.find('[data-testid="game-turn"]').exists()).toBe(false)
+    expect(w.get('[data-testid="game-play"]').attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('loading and failure', () => {
+  it('says it is loading, then shows the game', async () => {
+    let release!: (value: unknown) => void
+    getGameMock.mockReturnValue(new Promise((resolve) => (release = resolve)))
+    mounted = await renderView(GameBoard, { props: { chatroomId: ROOM, activationId: 'act_1' } })
+    await flushPromises()
+    expect(mounted.text()).toContain('Loading the game')
+
+    release(buildGameState())
+    await flushPromises()
+
+    expect(mounted.text()).not.toContain('Loading the game')
+    expect(mounted.find('[data-testid="game-turn"]').exists()).toBe(true)
+  })
+
+  it('offers a retry when the game cannot be read', async () => {
+    getGameMock.mockRejectedValueOnce(problem('activities/game-not-found'))
+    const w = await mountBoard()
+    expect(w.get('[role="alert"]').text()).toContain('The game could not be loaded.')
+
+    getGameMock.mockResolvedValue(buildGameState())
+    await w.get('[data-testid="game-retry"]').trigger('click')
+    await flushPromises()
+
+    expect(w.find('[data-testid="game-turn"]').exists()).toBe(true)
+  })
+})
+
+describe('closing', () => {
+  it('asks to be closed', async () => {
+    const w = await mountBoard()
+    await w.get('[data-testid="game-close"]').trigger('click')
+    expect(w.emitted('close')).toHaveLength(1)
+  })
+
+  it('leaves the title and close control to a surrounding drawer', async () => {
+    const w = await mountBoard({ showHeader: false })
+    expect(w.find('[data-testid="game-close"]').exists()).toBe(false)
+    expect(w.find('.game-board__title').exists()).toBe(false)
+  })
+})

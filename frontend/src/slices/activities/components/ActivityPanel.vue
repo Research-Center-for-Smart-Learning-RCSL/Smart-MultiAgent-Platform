@@ -19,9 +19,16 @@ import { useDraftThrottle } from '../composables/useDraftThrottle'
 import { useGroupProposal } from '../composables/useGroupProposal'
 import { usePolicyRefusal } from '../composables/usePolicyRefusal'
 import { useActivitiesStore } from '../stores/activities'
-import { isProposalOpen, readGroupConsent, type ActivityType, type ActivityTypePublic } from '../types'
+import {
+  isProposalOpen,
+  readGameRules,
+  readGroupConsent,
+  type ActivityType,
+  type ActivityTypePublic,
+} from '../types'
 import ActivityCountdown from './ActivityCountdown.vue'
 import ActivityHost from './ActivityHost.vue'
+import GameStatusCard from './GameStatusCard.vue'
 import GroupProposalCard from './GroupProposalCard.vue'
 import SchemaForm from './SchemaForm.vue'
 
@@ -41,6 +48,9 @@ const emit = defineEmits<{
    *  up to the chatroom host, which owns the socket; nothing here sends. */
   draft: [key: string, payload: unknown]
   draftClear: [key: string]
+  /** Ask the chatroom host to open the game board. The board lives beside the feed,
+   *  which only the host lays out, so the panel asks rather than renders it. */
+  openBoard: []
 }>()
 
 const { t } = useI18n()
@@ -78,6 +88,8 @@ const { progress } = useActivationProgress({
   viewerUserId: () => session.me?.id ?? null,
 })
 const activeType = computed(() => activation.value?.activityType ?? fetchedType.value)
+// A game type is answered on the board, not on a worksheet, and has no group mode.
+const gameRules = computed(() => readGameRules(activeType.value))
 
 // ---- group mode ([R30.40], [R30.41]) ---------------------------------------
 // Two conditions, both server-sourced and both necessary: the TYPE declares a
@@ -509,6 +521,14 @@ onBeforeUnmount(() => {
           />
         </template>
       </template>
+
+      <!-- A game round: the rules and the way into the board. No worksheet and no
+           "I am finished" toggle, since a game is not answered by submitting. -->
+      <GameStatusCard
+        v-else-if="activeType && gameRules"
+        :rules="gameRules"
+        @open="emit('openBoard')"
+      />
 
       <template v-else-if="activeType">
         <!-- Answering again retracts the declaration server-side ([R30.22]), so
