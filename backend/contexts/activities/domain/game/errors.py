@@ -85,6 +85,30 @@ class GameConfigInvalid(ActivitiesError):
     code = "activities/game-config-invalid"
 
 
+class GameNotFound(ActivitiesError):
+    """The room has no game for the caller to read or act on (404)."""
+
+    code = "activities/game-not-found"
+
+
+class GameNotParticipant(ActivitiesError):
+    """The caller can see the room's game but holds no seat in it (403)."""
+
+    code = "activities/game-not-participant"
+
+
+class GameRosterInvalid(ActivitiesError):
+    """The participants connected at start cannot form a game (409)."""
+
+    code = "activities/game-roster-invalid"
+
+
+class LexiconUnavailable(ActivitiesError):
+    """The word list a game type names cannot be loaded on this server (503)."""
+
+    code = "activities/lexicon-unavailable"
+
+
 class LexiconInvalid(ActivitiesError):
     """A lexicon pack is malformed, or an entry breaks the pack's own invariants."""
 

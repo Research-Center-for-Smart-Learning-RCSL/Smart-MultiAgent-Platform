@@ -47,6 +47,21 @@ class GroupProposalExpirer(Protocol):
     async def expire_open_for_activation(self, activation_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
 
 
+class GameLifecycle(Protocol):
+    """The two calls an activation's start and end make into its game ([R30.50]).
+
+    Narrow for the reason :class:`ActivitySessionCloser` is: the activation
+    service decides *when* a game begins or ends and must not be able to reach the
+    rules, the racks or the pile.
+    """
+
+    async def start_for_activation(
+        self, *, activation: ActivityActivation, activity_type: ActivityType
+    ) -> None: ...
+
+    async def finish_for_activation(self, activation_id: uuid.UUID) -> bool: ...
+
+
 class ActivationNoticeWriter(Protocol):
     """Writes the room system message a start or an end owes ([R30.45])."""
 

@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from contexts.activities.domain import errors
+from contexts.activities.domain.game import errors as game_errors
 from shared_kernel.errors.context_handler import ErrorMap, register_context_handler
 
 _MAP: ErrorMap = {
@@ -155,6 +156,76 @@ _MAP: ErrorMap = {
         503,
         "Could not tell who is in the room right now; try again in a moment",
     ),
+    # Chinese Rummy ([R30.50] to [R30.55]). Each violation is mapped on its own: the
+    # nearest-ancestor dispatch would otherwise give every subclass the base slug,
+    # and the client chooses its message from the slug.
+    game_errors.GameVersionConflict: (
+        "activities/game-version-conflict",
+        409,
+        "The game moved on; reload it and try again",
+    ),
+    game_errors.GameNotYourTurn: ("activities/game-not-your-turn", 409, "It is not your turn"),
+    game_errors.GameFinished: ("activities/game-finished", 409, "This game has finished"),
+    game_errors.UnknownTile: ("activities/game-unknown-tile", 422, "That tile is not in this game"),
+    game_errors.DuplicateTile: (
+        "activities/game-duplicate-tile",
+        422,
+        "A tile was used more than once",
+    ),
+    game_errors.TableTileRemoved: (
+        "activities/game-table-tile-removed",
+        422,
+        "Every tile on the table must stay on the table",
+    ),
+    game_errors.NoTilePlayed: (
+        "activities/game-no-tile-played",
+        422,
+        "A play must add at least one tile from your rack",
+    ),
+    game_errors.TileNotInRack: (
+        "activities/game-tile-not-in-rack",
+        422,
+        "A tile you placed is not in your rack",
+    ),
+    game_errors.SetTooSmall: ("activities/game-set-too-small", 422, "A set has too few tiles"),
+    game_errors.SetTooLarge: ("activities/game-set-too-large", 422, "A set has too many tiles"),
+    game_errors.InvalidSet: ("activities/game-invalid-set", 422, "A set is not a valid word"),
+    game_errors.DismantleLimitExceeded: (
+        "activities/game-dismantle-limit",
+        422,
+        "This would take apart more sets than the team is allowed",
+    ),
+    game_errors.GameConfigInvalid: (
+        "activities/game-config-invalid",
+        422,
+        "The game configuration is invalid",
+    ),
+    game_errors.GameNotFound: ("activities/game-not-found", 404, "No game in this room"),
+    game_errors.GameNotParticipant: (
+        "activities/game-not-participant",
+        403,
+        "You do not have a seat in this game",
+    ),
+    game_errors.GameRosterInvalid: (
+        "activities/game-roster-invalid",
+        409,
+        "The connected participants cannot form a game",
+    ),
+    game_errors.LexiconUnavailable: (
+        "activities/lexicon-unavailable",
+        503,
+        "The word list for this game is not available",
+    ),
+    game_errors.LexiconInvalid: (
+        "activities/lexicon-invalid",
+        503,
+        "The word list for this game is not available",
+    ),
+    game_errors.DeckGenerationError: (
+        "activities/game-deck-generation",
+        422,
+        "A game could not be dealt from the word list",
+    ),
 }
 
 
@@ -168,6 +239,8 @@ def _extras(exc: Exception) -> dict[str, Any]:
     extras: dict[str, Any] = {}
     if isinstance(exc, errors.ActivityTypeViolatesPolicy):
         extras["field"] = exc.field
+    if isinstance(exc, game_errors.GameRuleError) and exc.set_index is not None:
+        extras["set_index"] = exc.set_index
     return extras
 
 

@@ -1212,6 +1212,14 @@ class TestActivityStateTimingAndProgress:
         assert "Submissions:" not in text
         assert "Submission count unavailable." not in text
 
+    def test_a_game_activity_carries_no_per_person_count(self) -> None:
+        game = _activity_type(
+            game_config={"unit": "component", "min_set_size": 3, "turn_seconds": 90, "lexicon": "p"}
+        )
+        text = "\n".join(self._render(activity_type=game))
+        assert "Submissions:" not in text
+        assert "Submission count unavailable." not in text
+
     def test_an_ended_round_states_no_timing(self) -> None:
         text = "\n".join(self._render(activation=_activation(status=ActivationStatus.ENDED, ended_at=_ENDED)))
         assert "Running for" not in text

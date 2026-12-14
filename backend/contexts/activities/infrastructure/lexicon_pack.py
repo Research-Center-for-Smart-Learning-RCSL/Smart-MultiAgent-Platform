@@ -9,12 +9,12 @@ See ``docs/tasks/2026-12-14-chinese-rummy-activity/spec.md`` (D-4) for the desig
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from contexts.activities.domain.game.config import LEXICON_KEY
 from contexts.activities.domain.game.errors import LexiconInvalid
 from contexts.activities.domain.game.lexicon import LexiconEntry, PackLexicon
 from contexts.activities.domain.game.model import MAX_SET_SIZE, TileUnit
@@ -22,7 +22,6 @@ from contexts.activities.domain.game.model import MAX_SET_SIZE, TileUnit
 MAX_PACK_BYTES = 32 * 1024 * 1024
 MAX_ENTRIES = 500_000
 
-_KEY = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _Tile = Annotated[str, StringConstraints(min_length=1, max_length=4)]
 
 
@@ -44,7 +43,7 @@ class _Pack(BaseModel):
 
 
 def load_lexicon_pack(directory: Path, key: str) -> PackLexicon:
-    if not _KEY.fullmatch(key):
+    if not LEXICON_KEY.fullmatch(key):
         raise LexiconInvalid("a lexicon key is 1 to 64 letters, digits, hyphens or underscores")
     path = directory / f"{key}.json"
     try:

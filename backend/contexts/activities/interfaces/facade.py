@@ -23,6 +23,8 @@ from contexts.activities.application.example_service import (
     InstallReport,
     PlatformExample,
 )
+from contexts.activities.application.game_service import GameService
+from contexts.activities.application.game_view import GameView, SeatView, TileView
 from contexts.activities.application.group_proposal_service import GroupProposalService
 from contexts.activities.application.observation_aggregates import ObservationAggregateService
 from contexts.activities.application.platform_events import PlatformActivityEvents
@@ -117,6 +119,7 @@ __all__ = [
     "CatalogueEntry",
     "EndedActivation",
     "FieldCoverage",
+    "GameView",
     "GroupProposalResolution",
     "GroupProposalTally",
     "GroupRoundView",
@@ -132,7 +135,9 @@ __all__ = [
     "RoundDashboardAggregate",
     "RoundSubject",
     "RoundSubjectCount",
+    "SeatView",
     "SubjectKind",
+    "TileView",
     "TimeseriesBucket",
     "ValidationResult",
     "ValidatorInfo",
@@ -165,6 +170,15 @@ class ActivitiesFacade:
         self._aggregation = AggregationService(db)
         self._observation_aggregates = ObservationAggregateService(db)
         self._examples = ActivityExampleService(db)
+        self._games_service: GameService | None = None
+
+    @property
+    def _games(self) -> GameService:
+        # Built on first use: every route builds a facade, and only the game routes
+        # need the lexicon provider and the roster reader behind this service.
+        if self._games_service is None:
+            self._games_service = GameService(self._db)
+        return self._games_service
 
     # -- Types --------------------------------------------------------------
 
@@ -186,6 +200,7 @@ class ActivitiesFacade:
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
         creativity_scoring: dict[str, Any] | None = None,
+        game_config: dict[str, Any] | None = None,
     ) -> TypeRegistration:
         """Register a project-scoped type; the result carries any advisory warning
         the act produced, so a caller that ignores it still registers correctly."""
@@ -205,6 +220,7 @@ class ActivitiesFacade:
             actor_ip=actor_ip,
             request_id=request_id,
             creativity_scoring=creativity_scoring,
+            game_config=game_config,
         )
 
     async def update_type(
@@ -225,6 +241,7 @@ class ActivitiesFacade:
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
         creativity_scoring: dict[str, Any] | Keep | None = Keep.KEEP,
+        game_config: dict[str, Any] | Keep | None = Keep.KEEP,
     ) -> ActivityType:
         return await self._types.update(
             project_id=project_id,
@@ -242,6 +259,7 @@ class ActivitiesFacade:
             actor_ip=actor_ip,
             request_id=request_id,
             creativity_scoring=creativity_scoring,
+            game_config=game_config,
         )
 
     async def update_platform_type(
@@ -561,7 +579,9 @@ class ActivitiesFacade:
         room_group = False
         if is_individual_type(activity_type):
             progress = await PlatformActivityEvents(self._db).connected_progress(chatroom_id, current)
-        else:
+        elif activity_type is None or not activity_type.is_game:
+            # A game type is neither individual nor group ([R30.50]), so it has no
+            # room-group question to answer either.
             from contexts.conversation.interfaces.facade import ConversationFacade
 
             project_id = await ConversationFacade(self._db).project_id_for_chatroom(chatroom_id)
@@ -755,6 +775,29 @@ class ActivitiesFacade:
         return ended
 
     # -- Sessions -----------------------------------------------------------
+
+    async def read_game(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameView:
+        """The room's game as the viewer may see it; may persist expired turns, so commit."""
+        return await self._games.view(chatroom_id=chatroom_id, viewer_subject_id=viewer_subject_id)
+
+    async def play_game(
+        self,
+        *,
+        chatroom_id: uuid.UUID,
+        subject_id: uuid.UUID,
+        base_version: int,
+        table: Sequence[Sequence[int]],
+    ) -> GameView:
+        return await self._games.play(
+            chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version, table=table
+        )
+
+    async def draw_game(
+        self, *, chatroom_id: uuid.UUID, subject_id: uuid.UUID, base_version: int
+    ) -> GameView:
+        return await self._games.draw(
+            chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version
+        )
 
     async def open_session(
         self,

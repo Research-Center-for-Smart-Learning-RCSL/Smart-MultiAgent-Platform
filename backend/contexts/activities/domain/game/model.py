@@ -35,7 +35,10 @@ class GameStatus(StrEnum):
 class EndReason(StrEnum):
     ALL_RACKS_EMPTY = "all_racks_empty"
     STALLED = "stalled"
+    # The activation's own deadline passed.
     TIME_UP = "time_up"
+    # The facilitator ended the activation while the game was still running.
+    ENDED = "ended"
 
 
 class MoveKind(StrEnum):

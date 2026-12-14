@@ -59,6 +59,9 @@ activity_types = sa.Table(
     # Judge agent and rubric (0109). Behavioural and owner-confidential like
     # validator_config ([R30.25]); NULL means the type is not scored.
     sa.Column("creativity_scoring", pg.JSONB, nullable=True),
+    # [R30.50], migration 0116. NULL for every type that is not a game. Behavioural
+    # like group_config, and shown to participants because it states the rules.
+    sa.Column("game_config", pg.JSONB, nullable=True),
 )
 
 # A room creator's per-type override ([R30.46], 0106). A NULL limit is an explicit
@@ -255,6 +258,7 @@ activity_type_revisions = sa.Table(
     sa.Column("validator_config", pg.JSONB, nullable=False),
     sa.Column("group_config", pg.JSONB, nullable=True),
     sa.Column("creativity_scoring", pg.JSONB, nullable=True),
+    sa.Column("game_config", pg.JSONB, nullable=True),
     sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
     sa.Column(
         "created_by",
@@ -393,3 +397,74 @@ __all__ = [
     "activity_types",
     "project_activity_type_optins",
 ]
+
+
+# Chinese Rummy ([R30.51]), migration 0116. One game per activation. ``tiles``,
+# ``pile`` and every hand are server-only: no read model may expose them whole.
+activity_games = sa.Table(
+    "activity_games",
+    metadata,
+    sa.Column("id", pg.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
+    sa.Column(
+        "activation_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_activations.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    ),
+    sa.Column("status", sa.Text, nullable=False, server_default=sa.text("'active'")),
+    sa.Column("end_reason", sa.Text, nullable=True),
+    sa.Column("version", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("config", pg.JSONB, nullable=False),
+    sa.Column("lexicon_version", sa.Text, nullable=False),
+    sa.Column("seed", sa.BigInteger, nullable=False),
+    sa.Column("tiles", pg.JSONB, nullable=False),
+    sa.Column("pile", pg.JSONB, nullable=False),
+    sa.Column("table_sets", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
+    sa.Column("seat", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("turn", sa.Integer, nullable=False, server_default=sa.text("1")),
+    sa.Column("turn_deadline", sa.TIMESTAMP(timezone=True), nullable=False),
+    sa.Column("dismantles_used", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("passes_in_row", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
+    sa.Column("finished_at", sa.TIMESTAMP(timezone=True), nullable=True),
+)
+
+activity_game_hands = sa.Table(
+    "activity_game_hands",
+    metadata,
+    sa.Column(
+        "game_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_games.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("seat", sa.Integer, primary_key=True),
+    sa.Column(
+        "session_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    sa.Column("tiles", pg.JSONB, nullable=False),
+)
+
+activity_game_moves = sa.Table(
+    "activity_game_moves",
+    metadata,
+    sa.Column(
+        "game_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_games.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("n", sa.Integer, primary_key=True),
+    sa.Column("seat", sa.Integer, nullable=False),
+    sa.Column("turn", sa.Integer, nullable=False),
+    sa.Column("kind", sa.Text, nullable=False),
+    sa.Column("automatic", sa.Boolean, nullable=False, server_default=sa.text("false")),
+    sa.Column("added", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
+    sa.Column("removed", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
+    sa.Column("placed", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
+)

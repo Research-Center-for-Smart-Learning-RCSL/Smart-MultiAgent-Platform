@@ -18,6 +18,7 @@ from contexts.activities.application.ports import (
     ActivitySessionCloser,
     ActivityTypeOptInReader,
     ActivityTypeReader,
+    GameLifecycle,
     GroupProposalExpirer,
 )
 from contexts.activities.application.reachability import resolve_reachable_type
@@ -73,8 +74,12 @@ class ActivationService:
         proposal_repo: GroupProposalExpirer | None = None,
         notices: ActivationNoticeWriter | None = None,
         time_limits: RoomTimeLimitRepository | None = None,
+        games: GameLifecycle | None = None,
     ) -> None:
         self._db = db
+        # Built on first use: only a game type ever needs it, and constructing the
+        # game service reads settings.
+        self._games = games
         self._repo = activation_repo
         self._type_repo = type_repo
         # Defaulted from the session so the facade's construction stays a one-liner
@@ -92,6 +97,13 @@ class ActivationService:
         self._notices: ActivationNoticeWriter = notices or ConversationActivationNotices(db)
         self._policy = ActivityPolicyService(db)
         self._time_limits = time_limits or RoomTimeLimitRepository(db)
+
+    def _game_lifecycle(self) -> GameLifecycle:
+        if self._games is None:
+            from contexts.activities.application.game_service import GameService
+
+            self._games = GameService(self._db)
+        return self._games
 
     async def start(
         self,
@@ -173,6 +185,12 @@ class ActivationService:
                 request_id=request_id,
             ),
         )
+        if activity_type.is_game:
+            # In this transaction, so a game that cannot be dealt (no lexicon, too
+            # few people connected) leaves no activation behind either.
+            await self._game_lifecycle().start_for_activation(
+                activation=activation, activity_type=activity_type
+            )
         notice = await self._notices.write(
             chatroom_id=chatroom_id,
             activation_id=activation.id,
@@ -211,6 +229,13 @@ class ActivationService:
             # AC-9. In the same transaction as the end, so there is no window in
             # which the round is over and a proposal can still be accepted.
             proposals_expired = await self._proposal_repo.expire_open_for_activation(activation_id)
+            # The type may already be soft-deleted by a cascade's caller; the notice
+            # then names no activity rather than failing the end.
+            ended_type = await self._type_repo.get(activation.activity_type_id)
+            # A type gone from under the round cannot say whether it was a game, so
+            # the lookup by activation decides; it is a no-op when there is no game.
+            if ended_type is None or ended_type.is_game:
+                await self._game_lifecycle().finish_for_activation(activation_id)
             await audit.emit(
                 self._db,
                 audit.AuditEvent(
@@ -229,13 +254,11 @@ class ActivationService:
                     request_id=request_id,
                 ),
             )
-            # Written on every end path, since every one comes through here. The
-            # type may already be soft-deleted by a cascade's caller; the notice
-            # then names no activity rather than failing the end.
+            # Written on every end path, since every one comes through here.
             notice = await self._notices.write(
                 chatroom_id=chatroom_id,
                 activation_id=activation_id,
-                activity_type=await self._type_repo.get(activation.activity_type_id),
+                activity_type=ended_type,
                 event=EVENT_ENDED,
             )
             updated = await self._repo.get(activation_id)

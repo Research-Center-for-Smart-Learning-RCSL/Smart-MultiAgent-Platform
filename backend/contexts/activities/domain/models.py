@@ -150,6 +150,13 @@ class ActivityType:
     # type is not scored. Behavioural and owner-confidential like
     # ``validator_config`` ([R30.25]).
     creativity_scoring: dict[str, Any] | None = None
+    # [R30.50]: present exactly when the type is a game. Behavioural like
+    # ``group_config`` and shown to participants, since it states the rules.
+    game_config: dict[str, Any] | None = None
+
+    @property
+    def is_game(self) -> bool:
+        return self.game_config is not None
 
     def is_visible_to(self, project_id: uuid.UUID, *, opted_in: bool) -> bool:
         """Whether this type may be used from ``project_id`` ([R30.09], [R30.33]).

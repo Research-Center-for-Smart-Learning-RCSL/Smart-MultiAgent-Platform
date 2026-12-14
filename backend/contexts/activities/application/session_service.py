@@ -311,6 +311,17 @@ class ActivitySessionService:
             raise ActivityNotActive(str(activation.activity_type_id))
         return activation
 
+    async def ensure_session(
+        self, activation: ActivityActivation, subject_user_id: uuid.UUID
+    ) -> ActivitySession:
+        """The subject's session for the round, opened if none exists.
+
+        For callers that already hold an authorised activation and a roster, such as
+        a game pinning its seats: the tenant and caller checks of
+        :meth:`open_session` belong to a request and have nothing to check here.
+        """
+        return await self._resolve_for_activation(activation=activation, subject_user_id=subject_user_id)
+
     async def _resolve_for_activation(
         self, *, activation: ActivityActivation, subject_user_id: uuid.UUID
     ) -> ActivitySession:

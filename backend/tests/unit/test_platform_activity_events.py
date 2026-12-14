@@ -214,6 +214,17 @@ class TestAllSubmitted:
 
         assert await h.check() is None
 
+    async def test_a_game_activity_never_fires(self, monkeypatch) -> None:
+        """A game round has no per-person submission to wait for ([R30.50])."""
+        h = _Harness(monkeypatch)
+        a = uuid.uuid4()
+        h.connected, h.submitted = [a], {a}
+        game = _type(game_config={"unit": "component", "min_set_size": 3, "turn_seconds": 90, "lexicon": "p"})
+        h.svc._types = SimpleNamespace(get=AsyncMock(return_value=game))
+
+        assert await h.check() is None
+        assert not h.claimed
+
     async def test_an_ended_or_foreign_activation_never_fires(self, monkeypatch) -> None:
         h = _Harness(monkeypatch)
         a = uuid.uuid4()

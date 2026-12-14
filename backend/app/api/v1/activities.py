@@ -113,6 +113,9 @@ class ActivityTypeIn(BaseModel):
     # service; the agent's project is checked here, where the agents context is
     # reachable.
     creativity_scoring: dict[str, Any] | None = None
+    # [R30.50]: present exactly when the type is a game. Shape-checked in the
+    # service, like `group_config`, so the platform-install path runs the same rule.
+    game_config: dict[str, Any] | None = None
 
 
 class ActivityTypeUpdateIn(BaseModel):
@@ -144,6 +147,9 @@ class ActivityTypeUpdateIn(BaseModel):
     # service; the agent's project is checked here, where the agents context is
     # reachable.
     creativity_scoring: dict[str, Any] | None = None
+    # Omitted keeps the stored value, so a client that predates the field cannot
+    # turn a game back into a worksheet by resubmitting the form it knows.
+    game_config: dict[str, Any] | None = None
 
 
 class ActivityTypeOut(BaseModel):
@@ -168,6 +174,8 @@ class ActivityTypeOut(BaseModel):
     default_time_limit_minutes: int | None = None
     # Owner-only on read, like `validator_config`: it holds the rubric.
     creativity_scoring: dict[str, Any] | None = None
+    # Not owner-only: it states the rules a participant plays under ([R30.50]).
+    game_config: dict[str, Any] | None = None
 
 
 class ActivityTypeRegisteredOut(ActivityTypeOut):
@@ -431,6 +439,7 @@ def _type_out(t: ActivityType, *, include_validator_config: bool = True) -> Acti
         group_config=t.group_config,
         default_time_limit_minutes=t.default_time_limit_minutes,
         creativity_scoring=t.creativity_scoring if include_validator_config else None,
+        game_config=t.game_config,
     )
 
 
@@ -654,6 +663,7 @@ async def register_activity_type(
         actor_ip=ctx.actor_ip,
         request_id=ctx.request_id,
         creativity_scoring=body.creativity_scoring,
+        game_config=body.game_config,
     )
     await db.commit()
     return ActivityTypeRegisteredOut(
@@ -747,6 +757,7 @@ async def update_activity_type(
         creativity_scoring=(
             body.creativity_scoring if "creativity_scoring" in body.model_fields_set else Keep.KEEP
         ),
+        game_config=body.game_config if "game_config" in body.model_fields_set else Keep.KEEP,
     )
     await db.commit()
     return _type_out(activity_type)

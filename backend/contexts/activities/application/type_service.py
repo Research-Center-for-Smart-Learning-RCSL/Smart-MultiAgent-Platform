@@ -30,6 +30,8 @@ from contexts.activities.domain.errors import (
     PlatformActivityTypeReadOnly,
     ValidatorConfigInvalid,
 )
+from contexts.activities.domain.game import parse_game_config
+from contexts.activities.domain.game.errors import GameConfigInvalid
 from contexts.activities.domain.group_consent import validate_group_config
 from contexts.activities.domain.models import ActivityType, ActivityTypeScope, Keep, ValidatorKind
 from contexts.activities.infrastructure.repositories.activation_repo import ActivationRepository
@@ -67,6 +69,21 @@ def _normalize_creativity_scoring(
     if scope is ActivityTypeScope.PLATFORM:
         raise CreativityScoringInvalid("a platform activity type cannot carry creativity scoring")
     return validate_creativity_scoring(raw)
+
+
+def _normalize_game_config(
+    raw: dict[str, Any] | None, *, group_config: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """The game gate both write paths run ([R30.50]).
+
+    Returns the canonical stored form, so resubmitting a stored config is not an
+    edit and the defaults are written down rather than re-derived at read time.
+    """
+    if raw is None:
+        return None
+    if group_config is not None:
+        raise GameConfigInvalid("a game type cannot also declare group_config")
+    return parse_game_config(raw).to_dict()
 
 
 def _assert_group_config(raw: dict[str, Any] | None) -> None:
@@ -111,6 +128,7 @@ class ActivityTypeService:
         default_time_limit_minutes: int | None = None,
         request_id: uuid.UUID | None = None,
         creativity_scoring: dict[str, Any] | None = None,
+        game_config: dict[str, Any] | None = None,
     ) -> TypeRegistration:
         if (project_id is None) is (scope is ActivityTypeScope.PROJECT):
             # Caught by ck_activity_types_project_scope anyway, but a 500 from a
@@ -120,6 +138,7 @@ class ActivityTypeService:
         self._validate_validator_config(validator_kind, validator_config, payload_schema=payload_schema)
         _assert_group_config(group_config)
         creativity_scoring = _normalize_creativity_scoring(creativity_scoring, scope=scope)
+        game_config = _normalize_game_config(game_config, group_config=group_config)
         # [R30.30] first gate: reject a violating type at authoring time so the
         # activation-time gate seldom has to fire in front of a class.
         await self._policy.assert_allows(
@@ -151,6 +170,7 @@ class ActivityTypeService:
             default_time_limit_minutes=default_time_limit_minutes,
             created_by=actor_user_id,
             creativity_scoring=creativity_scoring,
+            game_config=game_config,
         )
         await audit.emit(
             self._db,
@@ -205,6 +225,7 @@ class ActivityTypeService:
         default_time_limit_minutes: int | Keep | None = Keep.KEEP,
         request_id: uuid.UUID | None = None,
         creativity_scoring: dict[str, Any] | Keep | None = Keep.KEEP,
+        game_config: dict[str, Any] | Keep | None = Keep.KEEP,
     ) -> ActivityType:
         """Edit an existing type's fields (``key`` is never editable, R30.23).
 
@@ -241,12 +262,18 @@ class ActivityTypeService:
             if isinstance(creativity_scoring, Keep)
             else _normalize_creativity_scoring(creativity_scoring, scope=existing.scope)
         )
+        game = (
+            existing.game_config
+            if isinstance(game_config, Keep)
+            else _normalize_game_config(game_config, group_config=group_config)
+        )
         behavioral_changed = (
             payload_schema != existing.payload_schema
             or validator_kind != existing.validator_kind
             or validator_config != existing.validator_config
             or group_config != existing.group_config
             or scoring != existing.creativity_scoring
+            or game != existing.game_config
         )
         if behavioral_changed:
             validate_schema_wellformed(payload_schema)
@@ -282,6 +309,7 @@ class ActivityTypeService:
             default_time_limit_minutes=default_time_limit_minutes,
             actor_user_id=actor_user_id,
             creativity_scoring=scoring,
+            game_config=game,
         )
         updated = await self._repo.get(type_id)
         if updated is None:  # pragma: no cover — just updated in this transaction
@@ -362,6 +390,7 @@ class ActivityTypeService:
             # dossier). Omitting it would null the fraction on every admin edit.
             group_config=existing.group_config,
             creativity_scoring=existing.creativity_scoring,
+            game_config=existing.game_config,
             # No behavioral field can change here, so `version` never moves — and
             # the "rejected while an activation is live" rule that guards a
             # behavioral edit does not apply either. A governance flag must stay
