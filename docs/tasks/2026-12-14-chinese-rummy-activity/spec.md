@@ -405,16 +405,16 @@ walked here.
   non-participant and a caller in another room or project receive not found.
 - [x] AC-8: A stale version returns a conflict, a move out of turn is rejected, an oversized or
   malformed body returns a validation error, and moves are rate limited.
-- [ ] AC-9: Scanning the room broadcasts, audit metadata, submission payloads, agent digests, the
+- [x] AC-9: Scanning the room broadcasts, audit metadata, submission payloads, agent digests, the
   export and the agent state block of a seeded game finds no unplayed rack tile value.
 - [ ] AC-10: The update event carries only identifiers and the version; a client that missed
   events restores its view by refetching on reconnect.
-- [ ] AC-11: Each committed play, draw and automatic pass writes exactly one submission in the
+- [x] AC-11: Each committed play, draw and automatic pass writes exactly one submission in the
   actor's session with the fixed payload, writes no echo message and enqueues no judge or wake,
   and the dashboard valid count increases.
-- [ ] AC-12: The research export is schema version 5, contains `game_summary.csv` and
+- [x] AC-12: The research export is schema version 5, contains `game_summary.csv` and
   `game_moves.csv` keyed by round code and subject codes, and contains no rack data.
-- [ ] AC-13: For a live game the agent state block carries the game section within its bounds and
+- [x] AC-13: For a live game the agent state block carries the game section within its bounds and
   with no rack values, and a delegated agent can start and end a game type through the existing
   tools.
 - [ ] AC-14: In the board, a participant can select rack tiles, form and take apart sets, submit a
@@ -502,6 +502,29 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   a settings read inside the context. The context may not import `app` (pinned by
   `test_activities_examples_layering`), and services are built per request, so the pack cache has to
   live in the provider that outlasts a request.
+
+- D-5: A game type has a fixed shape, which the design left open: its payload schema is the
+  fixed turn schema (`GAME_TURN_PAYLOAD_SCHEMA`), its validator is the in-process `game_turn`, and
+  it declares neither creativity scoring nor `group_config`. One domain rule
+  (`assert_game_type_shape`) enforces this at registration, at edit and when a course file is
+  loaded, so the submission bridge can rely on the payload being valid by construction.
+- D-6: A participant who submits directly to a game type is refused with a 409
+  (`GameSubmissionRefused`). Turn submissions are written only by the game service, in the
+  actor's session, so the board and the submission log cannot disagree.
+- D-7: A read that may resolve an expired clock takes the activation lock before the game row,
+  which is the order every write and `ActivationService.end` already use. Locking the game row
+  first, as the design described, can deadlock against a write that holds the session row.
+- D-8: The agent state block is rendered for an active activation only, bounds the table to 20
+  sets and caps each face at four characters on one line, and carries counts for racks. The
+  design named the bound without these numbers.
+- D-9: Starting a game round runs inside a savepoint in `ActivationService.start`. A delegated
+  start reports a refused game to the model and lets the turn commit, so without the savepoint
+  the round survived without a game. The arq worker also configures the lexicon directory at
+  startup, since the web lifespan's initializers never run there and a delegated start deals the
+  game inside the worker. The compose mount is staging only, as the design said.
+- D-10: Individual turns write no audit row. A play, draw or automatic pass is already a
+  submission and a move-log row with its seat and clock, so the game's start and finish are the
+  only game audit events, which narrows the NFR line that listed turn expiry.
 
 ## 16. Follow-ups
 
