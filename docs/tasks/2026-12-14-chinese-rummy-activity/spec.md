@@ -407,7 +407,7 @@ walked here.
   malformed body returns a validation error, and moves are rate limited.
 - [x] AC-9: Scanning the room broadcasts, audit metadata, submission payloads, agent digests, the
   export and the agent state block of a seeded game finds no unplayed rack tile value.
-- [ ] AC-10: The update event carries only identifiers and the version; a client that missed
+- [x] AC-10: The update event carries only identifiers and the version; a client that missed
   events restores its view by refetching on reconnect.
 - [x] AC-11: Each committed play, draw and automatic pass writes exactly one submission in the
   actor's session with the fixed payload, writes no echo message and enqueues no judge or wake,
@@ -417,12 +417,12 @@ walked here.
 - [x] AC-13: For a live game the agent state block carries the game section within its bounds and
   with no rack values, and a delegated agent can start and end a game type through the existing
   tools.
-- [ ] AC-14: In the board, a participant can select rack tiles, form and take apart sets, submit a
+- [x] AC-14: In the board, a participant can select rack tiles, form and take apart sets, submit a
   play and draw, with the keyboard, and sees the turn, the timer and mapped error messages;
   controls are disabled out of turn.
-- [ ] AC-15: Starting a game selects the activity tab and offers the board, which opens beside the
+- [x] AC-15: Starting a game selects the activity tab and offers the board, which opens beside the
   feed on desktop and full screen on mobile.
-- [ ] AC-16: The new locale keys exist in `en` and `zh-TW`, and lint, type check, tests, build and
+- [x] AC-16: The new locale keys exist in `en` and `zh-TW`, and lint, type check, tests, build and
   the bundle budget pass.
 - [ ] AC-17: Three guest participants complete a fixture game through the API in the classroom
   simulator or an end-to-end spec, and a manual run on staging with the real lexicon plays a round.
@@ -525,6 +525,23 @@ Appended by /build. Empty means the implementation matches this spec exactly.
 - D-10: Individual turns write no audit row. A play, draw or automatic pass is already a
   submission and a move-log row with its seat and clock, so the game's start and finish are the
   only game audit events, which narrows the NFR line that listed turn expiry.
+- D-11: The board opens in the shared `SDrawer` at size `lg` below the desktop breakpoint, which
+  the drawer renders at the full screen width on a phone, rather than as a separate full-screen
+  surface. On desktop it takes the canvas's grid slot, so the board and the canvas are mutually
+  exclusive: opening one closes the other, and closing the canvas this way also clears its
+  remembered open state for that room.
+- D-12: Only the board's width is remembered per room, never whether it was open, because a round
+  may be over by the next visit. The canvas's split pane was extracted into a generic
+  `useSplitPane` with a `persistOpen` option for this, and `useCanvasSplitPane` is now a wrapper
+  over it with unchanged behaviour (it had no tests; `useSplitPane` has them now).
+- D-13: The board's lazy chunk boundary is a `defineAsyncComponent` export in the activities slice
+  index rather than a dynamic import at the chatroom host. The host already imports the slice
+  index statically, so a host-side dynamic import would not have moved anything into its own
+  chunk. The build confirms a separate `GameBoard` chunk of 15 KB.
+- D-14: The board is keyed by the activation id, not by what is known of the activation's type,
+  and closes only once the type is known not to be a game. A room that joined late may not have
+  the type yet while the panel is already fetching it, and gating on the type would have opened
+  the board with no round.
 
 ## 16. Follow-ups
 
