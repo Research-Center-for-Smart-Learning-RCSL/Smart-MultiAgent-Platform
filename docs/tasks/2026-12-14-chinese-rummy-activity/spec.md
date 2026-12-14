@@ -385,11 +385,11 @@ walked here.
 
 ## 11. Acceptance Criteria
 
-- [ ] AC-1: The engine accepts a play that adds at least one rack tile and keeps every table
+- [x] AC-1: The engine accepts a play that adds at least one rack tile and keeps every table
   tile, and rejects, with distinct error codes, a play that removes a table tile, uses a tile not
   in the player's rack, forms a set the lexicon does not accept, forms a set below the minimum
   size, or exceeds the dismantle limit.
-- [ ] AC-2: A generated deck partitions into valid sets for the configured unit and size, and the
+- [x] AC-2: A generated deck partitions into valid sets for the configured unit and size, and the
   same seed and configuration produce the same deal.
 - [ ] AC-3: A draw moves the top pile tile to the rack and ends the turn; a draw on an empty pile
   is a pass; an expired turn is replaced by an automatic draw at the next request; a round ends
@@ -481,6 +481,13 @@ of [R30.54]". Add the following entries after [R30.49].
 
 Appended by /build. Empty means the implementation matches this spec exactly.
 
+- D-1: The goal that decks "can always be completely played" is narrowed to what AC-2 states
+  and the generator guarantees: the deck partitions into valid sets, and at least one rack can
+  form a set on the first turn, so a deal is never dead. Whether a team can clear the table
+  depends on which player holds which tile, which is the difficulty the study calibrates, and
+  proving it needs a search over cooperative play that is a research task of its own (FU-9).
+  Raised with the user when M1 was reported.
+
 ## 16. Follow-ups
 
 - FU-1: a wake trigger for a stuck team, with a per-game claim and a counts-only notice.
@@ -491,3 +498,5 @@ Appended by /build. Empty means the implementation matches this spec exactly.
 - FU-6: `docs/traceability.csv` has no row for R30.49.
 - FU-7: stale counts and versions in `backend/CLAUDE.md` and `frontend/CLAUDE.md`.
 - FU-8: a game view on the teacher dashboard.
+- FU-9: a solver that decides whether a deal is winnable by a team, and a measure of how many
+  deals are, to calibrate rack size, pile size and the constraints without a paper pilot for every setting.
