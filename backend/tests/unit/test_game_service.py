@@ -187,9 +187,19 @@ def _people(n: int) -> frozenset[uuid.UUID]:
     return frozenset(uuid.UUID(int=100 + i) for i in range(n))
 
 
-async def _started(lexicon: PackLexicon, n: int = 3, **act: Any) -> _World:
+# The deal guarantees that some rack can build a set on the first turn, not that the
+# first mover's can, so a test that plays the first turn needs a seed that deals the
+# first seat a playable rack. This one does with three seats of five and a pile of three.
+_SEED = 6
+
+
+async def _started(lexicon: PackLexicon, n: int = 3, *, seed: int = _SEED, **act: Any) -> _World:
     world = _World(_people(n), lexicon, _activation(**act))
-    with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+    with (
+        patch(_AUDIT, new=AsyncMock()),
+        patch.object(gs, "now", return_value=_T0),
+        patch.object(gs.secrets, "randbits", return_value=seed),
+    ):
         await world.service.start_for_activation(activation=world.activation, activity_type=_game_type())
     return world
 
@@ -258,8 +268,8 @@ class TestStart:
 
     async def test_seat_order_is_not_the_id_order(self, lexicon: PackLexicon) -> None:
         orders = set()
-        for _ in range(12):
-            world = await _started(lexicon, 4)
+        for seed in range(1, 13):
+            world = await _started(lexicon, 4, seed=seed)
             assert world.repo.game is not None
             orders.add(tuple(p.subject_id for p in world.repo.game.seats))
         assert len(orders) > 1

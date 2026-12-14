@@ -52,6 +52,18 @@ class GameView:
     my_rack: tuple[TileView, ...] | None
 
 
+@dataclass(frozen=True, slots=True)
+class GameRead:
+    """A view plus whether producing it advanced the game.
+
+    A read can persist expired turns, and the room has to be told when it did:
+    the readers who triggered nothing still hold the old version.
+    """
+
+    view: GameView
+    changed: bool
+
+
 def build_view(stored: StoredGame, viewer_subject_id: uuid.UUID | None) -> GameView:
     state = stored.state
     my_seat = next((i for i, p in enumerate(stored.seats) if p.subject_id == viewer_subject_id), None)

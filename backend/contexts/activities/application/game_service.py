@@ -29,7 +29,7 @@ from dataclasses import replace
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contexts.activities.application.game_lexicons import SHARED_LEXICONS, LexiconProvider
-from contexts.activities.application.game_view import GameView, build_view
+from contexts.activities.application.game_view import GameRead, GameView, build_view
 from contexts.activities.application.platform_events import PlatformActivityEvents
 from contexts.activities.application.session_service import ActivitySessionService
 from contexts.activities.domain.game import (
@@ -126,6 +126,9 @@ class GameService:
         return True
 
     async def view(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameView:
+        return (await self.read(chatroom_id=chatroom_id, viewer_subject_id=viewer_subject_id)).view
+
+    async def read(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameRead:
         """The game as ``viewer_subject_id`` may see it, resolving any time that has passed."""
         activation = (await self._activations.current_for_rooms([chatroom_id])).get(chatroom_id)
         if activation is None:
@@ -133,10 +136,13 @@ class GameService:
         stored = await self._repo.get_by_activation(activation.id)
         if stored is None:
             raise GameNotFound(str(chatroom_id))
+        changed = False
         if stored.state.active and self._clock_has_run(stored.state, activation, now()):
             stored = await self._repo.get_by_activation(activation.id, lock=True) or stored
+            before = stored.state.version
             stored = await self._resolve_clock(stored, activation)
-        return build_view(stored, viewer_subject_id)
+            changed = stored.state.version != before
+        return GameRead(build_view(stored, viewer_subject_id), changed)
 
     async def play(
         self,

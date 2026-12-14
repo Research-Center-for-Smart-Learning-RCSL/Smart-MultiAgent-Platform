@@ -36,6 +36,9 @@ def _build_registry() -> list[RouterEntry]:
         activities as activity_routes,
     )
     from app.api.v1 import (
+        activity_games as activity_game_routes,
+    )
+    from app.api.v1 import (
         admin as admin_routes,
     )
     from app.api.v1 import (
@@ -238,6 +241,8 @@ def _build_registry() -> list[RouterEntry]:
         RouterEntry(activity_routes.project_router),
         RouterEntry(activity_routes.chatroom_router),
         RouterEntry(activity_routes.validator_router),
+        # Chinese Rummy ([R30.50]-[R30.55]): the room's game, plays and draws
+        RouterEntry(activity_game_routes.router),
         # Model catalog (provider/model presets for the config UI)
         RouterEntry(model_catalog_routes.router),
         # RAG

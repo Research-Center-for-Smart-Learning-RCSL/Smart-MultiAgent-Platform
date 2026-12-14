@@ -274,6 +274,26 @@ async def dispatch_group_proposal(event: str, tally: GroupProposalTally) -> None
         _log.error("realtime publish failed for group proposal %s", proposal.id, exc_info=True)
 
 
+async def dispatch_game_updated(chatroom_id: uuid.UUID, activation_id: uuid.UUID, version: int) -> None:
+    """Tell a room that its game moved, so every client refetches.
+
+    THE PAYLOAD IS TWO IDS AND A VERSION, and must stay that way. The room channel
+    has no per-recipient filtering, so a rack, a pile or a drawn tile on it would
+    reach every seat and every agent reading the room. A client that sees a version
+    newer than its own refetches, and the refetch is where the per-viewer view is
+    built.
+
+    Post-commit and best-effort, like every other dispatch in this module.
+    """
+    try:
+        await Publisher(room_channel(chatroom_id)).emit(
+            "activity.game.updated",
+            {"activation_id": str(activation_id), "version": version},
+        )
+    except Exception:
+        _log.error("realtime publish failed for game of activation %s", activation_id, exc_info=True)
+
+
 async def dispatch_group_proposal_expired(
     chatroom_id: uuid.UUID, proposal_id: uuid.UUID, member_group_id: uuid.UUID
 ) -> None:
@@ -349,6 +369,7 @@ __all__ = [
     "dispatch_activation_started",
     "dispatch_dashboard_activation_changed",
     "dispatch_dashboard_submission_validated",
+    "dispatch_game_updated",
     "dispatch_group_proposal",
     "dispatch_group_proposal_expired",
     "dispatch_room_activation_progress",

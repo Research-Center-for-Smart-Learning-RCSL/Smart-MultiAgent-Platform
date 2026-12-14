@@ -24,7 +24,7 @@ from contexts.activities.application.example_service import (
     PlatformExample,
 )
 from contexts.activities.application.game_service import GameService
-from contexts.activities.application.game_view import GameView, SeatView, TileView
+from contexts.activities.application.game_view import GameRead, GameView, SeatView, TileView
 from contexts.activities.application.group_proposal_service import GroupProposalService
 from contexts.activities.application.observation_aggregates import ObservationAggregateService
 from contexts.activities.application.platform_events import PlatformActivityEvents
@@ -119,6 +119,7 @@ __all__ = [
     "CatalogueEntry",
     "EndedActivation",
     "FieldCoverage",
+    "GameRead",
     "GameView",
     "GroupProposalResolution",
     "GroupProposalTally",
@@ -776,9 +777,9 @@ class ActivitiesFacade:
 
     # -- Sessions -----------------------------------------------------------
 
-    async def read_game(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameView:
+    async def read_game(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameRead:
         """The room's game as the viewer may see it; may persist expired turns, so commit."""
-        return await self._games.view(chatroom_id=chatroom_id, viewer_subject_id=viewer_subject_id)
+        return await self._games.read(chatroom_id=chatroom_id, viewer_subject_id=viewer_subject_id)
 
     async def play_game(
         self,
