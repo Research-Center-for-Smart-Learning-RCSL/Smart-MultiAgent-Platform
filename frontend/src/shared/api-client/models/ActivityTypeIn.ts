@@ -8,6 +8,7 @@ export type ActivityTypeIn = {
     default_time_limit_minutes?: (number | null);
     echo_includes_content?: boolean;
     expose_payload_to_agent?: boolean;
+    game_config?: (Record<string, any> | null);
     group_config?: (Record<string, any> | null);
     key: string;
     name: string;

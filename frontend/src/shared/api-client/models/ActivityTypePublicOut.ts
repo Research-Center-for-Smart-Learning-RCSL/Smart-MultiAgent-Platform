@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { GameRulesOut } from './GameRulesOut';
 /**
  * The participant rendering contract (R30.26): identity, key, display
  * name, payload schema, and the consent fraction — and nothing else. No
@@ -9,6 +10,7 @@
  * Reachable through the room-access chain, never through project membership.
  */
 export type ActivityTypePublicOut = {
+    game?: (GameRulesOut | null);
     group_config?: (Record<string, any> | null);
     id: string;
     key: string;

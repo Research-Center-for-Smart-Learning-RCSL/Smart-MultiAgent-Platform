@@ -2,6 +2,7 @@
 // cache entry. Conventions:
 //   ['activities', 'types', projectId]
 //   ['activities', 'submissions', chatroomId, sessionId|null]
+//   ['activities', 'game', chatroomId]
 
 export const activityKeys = {
   types: (projectId: string) => ['activities', 'types', projectId] as const,
@@ -17,4 +18,7 @@ export const activityKeys = {
   activeActivation: (chatroomId: string) => ['activities', 'activation', chatroomId] as const,
   submissions: (chatroomId: string, sessionId?: string | null) =>
     ['activities', 'submissions', chatroomId, sessionId ?? null] as const,
+  // The caller's own view of the room's game: it holds their rack, so it is never
+  // shared between viewers and the room id alone is enough of a key.
+  game: (chatroomId: string) => ['activities', 'game', chatroomId] as const,
 }

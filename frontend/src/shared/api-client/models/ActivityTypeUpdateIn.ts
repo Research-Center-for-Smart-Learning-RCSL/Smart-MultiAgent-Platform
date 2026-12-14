@@ -13,6 +13,7 @@ export type ActivityTypeUpdateIn = {
     default_time_limit_minutes?: (number | null);
     echo_includes_content?: boolean;
     expose_payload_to_agent?: boolean;
+    game_config?: (Record<string, any> | null);
     group_config?: (Record<string, any> | null);
     name: string;
     payload_schema: Record<string, any>;
