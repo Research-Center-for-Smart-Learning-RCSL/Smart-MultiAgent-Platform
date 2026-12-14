@@ -401,9 +401,9 @@ walked here.
   concurrent play and draw serialise with one winner and one version conflict.
 - [x] AC-6: With no lexicon configured, starting a game type fails with a clear error and other
   activities are unaffected; the fixture pack loads; a malformed pack is rejected at load.
-- [ ] AC-7: The state read returns the public view and only the caller's own rack; a
+- [x] AC-7: The state read returns the public view and only the caller's own rack; a
   non-participant and a caller in another room or project receive not found.
-- [ ] AC-8: A stale version returns a conflict, a move out of turn is rejected, an oversized or
+- [x] AC-8: A stale version returns a conflict, a move out of turn is rejected, an oversized or
   malformed body returns a validation error, and moves are rate limited.
 - [ ] AC-9: Scanning the room broadcasts, audit metadata, submission payloads, agent digests, the
   export and the agent state block of a seeded game finds no unplayed rack tile value.
