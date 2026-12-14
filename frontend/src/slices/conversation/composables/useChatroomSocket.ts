@@ -704,6 +704,16 @@ export function useChatroomSocket(
         }
         break
       }
+      // A game moved ([R30.52]): two ids and a version, never a rack. The board
+      // compares the version with the one it holds and re-reads its own view.
+      case 'activity.game.updated': {
+        const activationId = ev.activation_id
+        const version = ev.version
+        if (typeof activationId === 'string' && typeof version === 'number' && Number.isInteger(version)) {
+          activitiesStore.applyGameUpdated(roomId, { activationId, version })
+        }
+        break
+      }
       case 'activity.activation.ended': {
         activationGeneration += 1
         activitiesStore.clearActivation(roomId, ev.activation_id as string)
@@ -766,6 +776,9 @@ export function useChatroomSocket(
       })
       void resyncPresence()
       void resyncActivation()
+      // Pub/sub does not replay: a game move announced while the socket was down is
+      // gone, and the board only learns of it by reading again (AC-10).
+      if (isReconnect) activitiesStore.requestGameRefresh(roomId)
       // F-3. `chatroom.updated` is these two keys' only invalidator, and Redis
       // pub/sub does not replay — a frame published while this socket was down
       // is gone for good. Without this the disclosure chip stays dark for the
