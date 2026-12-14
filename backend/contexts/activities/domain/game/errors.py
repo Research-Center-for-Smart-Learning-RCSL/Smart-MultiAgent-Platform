@@ -1,0 +1,97 @@
+"""Rule violations and configuration errors of a Chinese Rummy game ([R30.50], [R30.51]).
+
+A rule violation is raised before any state change, so a rejected play leaves the
+game untouched. ``set_index`` points at the offending set of a proposed table when
+one set is to blame; the HTTP status of each code is assigned in
+``interfaces/error_mapping.py`` like every other activities error.
+"""
+
+from __future__ import annotations
+
+from contexts.activities.domain.errors import ActivitiesError
+
+
+class GameRuleError(ActivitiesError):
+    code = "activities/game-rule"
+
+    def __init__(self, message: str = "", *, set_index: int | None = None) -> None:
+        super().__init__(message or self.code)
+        self.set_index = set_index
+
+
+class GameVersionConflict(GameRuleError):
+    """The caller acted on a view older than the server's state."""
+
+    code = "activities/game-version-conflict"
+
+
+class GameNotYourTurn(GameRuleError):
+    code = "activities/game-not-your-turn"
+
+
+class GameFinished(GameRuleError):
+    code = "activities/game-finished"
+
+
+class UnknownTile(GameRuleError):
+    code = "activities/game-unknown-tile"
+
+
+class DuplicateTile(GameRuleError):
+    """One tile appears twice in a proposed table."""
+
+    code = "activities/game-duplicate-tile"
+
+
+class TableTileRemoved(GameRuleError):
+    """A tile that was on the table is missing from the proposed table."""
+
+    code = "activities/game-table-tile-removed"
+
+
+class NoTilePlayed(GameRuleError):
+    """A play must add at least one tile from the player's rack."""
+
+    code = "activities/game-no-tile-played"
+
+
+class TileNotInRack(GameRuleError):
+    """A newly placed tile is not in the acting player's rack."""
+
+    code = "activities/game-tile-not-in-rack"
+
+
+class SetTooSmall(GameRuleError):
+    code = "activities/game-set-too-small"
+
+
+class SetTooLarge(GameRuleError):
+    code = "activities/game-set-too-large"
+
+
+class InvalidSet(GameRuleError):
+    """The lexicon does not accept this set of tiles."""
+
+    code = "activities/game-invalid-set"
+
+
+class DismantleLimitExceeded(GameRuleError):
+    code = "activities/game-dismantle-limit"
+
+
+class GameConfigInvalid(ActivitiesError):
+    """``game_config`` or the rules derived from it are out of range (422)."""
+
+    code = "activities/game-config-invalid"
+
+
+class LexiconInvalid(ActivitiesError):
+    """A lexicon pack is malformed, or an entry breaks the pack's own invariants."""
+
+    code = "activities/lexicon-invalid"
+
+
+class DeckGenerationError(ActivitiesError):
+    """No deal satisfying the constraints could be built from the lexicon."""
+
+    code = "activities/game-deck-generation"
