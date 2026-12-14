@@ -17,7 +17,7 @@ until 2026-11-01 is frozen in `archive/board-history-to-2026-11.md`.
 
 | Dossier | Type | Status | Title |
 |---|---|---|---|
-| [`2026-12-14-chinese-rummy-activity`](2026-12-14-chinese-rummy-activity/spec.md) | feature | draft | Chinese Rummy: a cooperative, turn-based tile game as an activity type |
+| [`2026-12-14-chinese-rummy-activity`](2026-12-14-chinese-rummy-activity/spec.md) | feature | approved | Chinese Rummy: a cooperative, turn-based tile game as an activity type |
 
 ## Blocked
 

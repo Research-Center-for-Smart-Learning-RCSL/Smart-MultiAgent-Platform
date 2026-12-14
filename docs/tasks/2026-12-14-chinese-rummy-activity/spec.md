@@ -1,6 +1,6 @@
 ---
 type: feature
-status: draft
+status: approved
 created: 2026-12-14
 requirements: [R30.23, R30.25, R30.26, R30.44, R30.46, R30.47, R30.49, R33.10, R15.28]
 depends_on: []
@@ -444,6 +444,8 @@ walked here.
 | AC-17 | `frontend/sim` or Playwright with guest contexts, then a manual run through the `run` skill on staging |
 
 ## 13. SRS Delta
+
+Applied to `REQUIREMENTS.md` on 2026-12-14, when the spec was approved.
 
 Amend **[R30.47]** by adding `game_config` to the list of behavioural definition fields kept as
 an immutable revision, and amend **[R30.44]** by adding "and, for a game type, the game section
