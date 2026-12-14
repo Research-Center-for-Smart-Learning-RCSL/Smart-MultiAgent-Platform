@@ -391,15 +391,15 @@ walked here.
   size, or exceeds the dismantle limit.
 - [x] AC-2: A generated deck partitions into valid sets for the configured unit and size, and the
   same seed and configuration produce the same deal.
-- [ ] AC-3: A draw moves the top pile tile to the rack and ends the turn; a draw on an empty pile
+- [x] AC-3: A draw moves the top pile tile to the rack and ends the turn; a draw on an empty pile
   is a pass; an expired turn is replaced by an automatic draw at the next request; a round ends
   when all racks are empty, at the deadline, or on the stall condition.
-- [ ] AC-4: `game_config` is validated at registration and edit, bumps the version, is stored in
+- [x] AC-4: `game_config` is validated at registration and edit, bumps the version, is stored in
   the revision, and is refused while a round is live; a game type is not individual, so it
   produces no all-submitted wake and no individual progress line.
-- [ ] AC-5: Migration `0116` upgrades and downgrades cleanly, and a database-tier test shows a
+- [x] AC-5: Migration `0116` upgrades and downgrades cleanly, and a database-tier test shows a
   concurrent play and draw serialise with one winner and one version conflict.
-- [ ] AC-6: With no lexicon configured, starting a game type fails with a clear error and other
+- [x] AC-6: With no lexicon configured, starting a game type fails with a clear error and other
   activities are unaffected; the fixture pack loads; a malformed pack is rejected at load.
 - [ ] AC-7: The state read returns the public view and only the caller's own rack; a
   non-participant and a caller in another room or project receive not found.
@@ -487,6 +487,21 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   depends on which player holds which tile, which is the difficulty the study calibrates, and
   proving it needs a search over cooperative play that is a research task of its own (FU-9).
   Raised with the user when M1 was reported.
+- D-2: The end reasons gain `ended` (a facilitator ending the round, or the round's type being
+  removed under it), because `time_up` is wrong for a game stopped by hand and the database check
+  on `end_reason` needs the value. `game_config` also gains `pile_size` (default 6, 0 to 60),
+  which the design did not list but the deal needs to size the draw pile; it is stored with the
+  other fields and versioned with the type.
+- D-3: A rejected play is not written to the move log. The route answers with an error and the
+  request's transaction rolls back, so the log holds committed turns only. The risk section's
+  statement that the log records rejected sets for the research team therefore does not hold;
+  the lexicon-coverage risk is instead observable through the error responses, and a durable
+  record of rejected sets is FU-10.
+- D-4: The lexicon directory reaches the game service through a process-wide provider that the
+  `configure_game_lexicons_step` startup step configures from `SMAP_GAMES_LEXICON_DIR`, not through
+  a settings read inside the context. The context may not import `app` (pinned by
+  `test_activities_examples_layering`), and services are built per request, so the pack cache has to
+  live in the provider that outlasts a request.
 
 ## 16. Follow-ups
 
@@ -500,3 +515,5 @@ Appended by /build. Empty means the implementation matches this spec exactly.
 - FU-8: a game view on the teacher dashboard.
 - FU-9: a solver that decides whether a deal is winnable by a team, and a measure of how many
   deals are, to calibrate rack size, pile size and the constraints without a paper pilot for every setting.
+- FU-10: a durable record of rejected plays (set, error code, seat), written outside the rolled-back
+  request, so the research team can review lexicon gaps as the risk section intended.
