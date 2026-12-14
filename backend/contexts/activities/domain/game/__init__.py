@@ -24,8 +24,18 @@ from contexts.activities.domain.game.model import (
     Rules,
     TileUnit,
 )
+from contexts.activities.domain.game.turn_payload import (
+    GAME_TURN_PAYLOAD_SCHEMA,
+    GAME_TURN_VALIDATOR_ID,
+    assert_game_type_shape,
+    build_turn_payload,
+    turn_detail,
+    turn_payload_errors,
+)
 
 __all__ = [
+    "GAME_TURN_PAYLOAD_SCHEMA",
+    "GAME_TURN_VALIDATOR_ID",
     "MAX_SEATS",
     "MAX_SET_SIZE",
     "MIN_SEATS",
@@ -42,6 +52,8 @@ __all__ = [
     "PackLexicon",
     "Rules",
     "TileUnit",
+    "assert_game_type_shape",
+    "build_turn_payload",
     "canonical_set",
     "draw",
     "expire_turns",
@@ -52,4 +64,6 @@ __all__ = [
     "play",
     "playable_entries",
     "start_game",
+    "turn_detail",
+    "turn_payload_errors",
 ]

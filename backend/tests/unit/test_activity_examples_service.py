@@ -169,6 +169,18 @@ class TestInstallCourse:
             assert row.expose_payload_to_agent == course_type.expose_payload_to_agent
             assert row.echo_includes_content == course_type.echo_includes_content
 
+    async def test_a_game_course_installs_its_rules_with_the_type(self) -> None:
+        """The loader accepted ``game_config``; the installer has to carry it to storage."""
+        svc = _service()
+        course = load_course("chinese-rummy")
+
+        with patch("contexts.activities.application.type_service.audit.emit", new=AsyncMock()):
+            await svc.install_course(course_key="chinese-rummy", actor_user_id=uuid.uuid4(), actor_ip=None)
+
+        stored = {c.kwargs["key"]: c.kwargs["game_config"] for c in svc._types._repo.create.await_args_list}
+        assert stored == {t.key: t.game_config for t in course.activity_types}
+        assert all(config is not None for config in stored.values())
+
     async def test_it_audits_each_created_type_with_the_admin_as_actor(self) -> None:
         """AC-3's other half: an install is an audited act with a real actor id."""
         svc = _service()

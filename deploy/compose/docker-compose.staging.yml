@@ -191,8 +191,12 @@ services:
       SMAP_VAULT_CA_CERT: /vault-tls/vault-internal-ca.pem
       SMAP_ALLOW_HTTP_PROVIDERS: ${SMAP_ALLOW_HTTP_PROVIDERS:-}
       SMAP_SSRF_ALLOWED_CIDRS: ${SMAP_SSRF_ALLOWED_CIDRS:-}
+      SMAP_GAMES_LEXICON_DIR: /srv/lexicons
     volumes:
       - ../vault/certs:/vault-tls:ro
+      # Chinese Rummy lexicon packs (docs/operations.md section 7b). Read-only; web
+      # and worker both need it because a delegated start deals in the worker.
+      - ${SMAP_GAMES_LEXICON_HOST_DIR:-./data/lexicons}:/srv/lexicons:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
@@ -217,8 +221,12 @@ services:
       SMAP_VAULT_CA_CERT: /vault-tls/vault-internal-ca.pem
       SMAP_ALLOW_HTTP_PROVIDERS: ${SMAP_ALLOW_HTTP_PROVIDERS:-}
       SMAP_SSRF_ALLOWED_CIDRS: ${SMAP_SSRF_ALLOWED_CIDRS:-}
+      SMAP_GAMES_LEXICON_DIR: /srv/lexicons
     volumes:
       - ../vault/certs:/vault-tls:ro
+      # Chinese Rummy lexicon packs (docs/operations.md section 7b). Read-only; web
+      # and worker both need it because a delegated start deals in the worker.
+      - ${SMAP_GAMES_LEXICON_HOST_DIR:-./data/lexicons}:/srv/lexicons:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }

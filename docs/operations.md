@@ -577,6 +577,45 @@ legacy keys hold the policy you intend.
 
 ---
 
+## 7b. Chinese Rummy lexicon packs
+
+Chinese Rummy is an activity type whose rounds are played on a shared board. Which sets of
+tiles count as a character or a word comes from a lexicon pack, which is deployment data and
+never part of the repository. A deployment without packs runs normally; starting a game type
+is refused with a message that no lexicon is configured, and every other activity type is
+unaffected.
+
+### 7b.1 Configuration
+
+`SMAP_GAMES_LEXICON_DIR` names a directory inside the container that holds one JSON file per
+pack, named `<key>.json`. The key is the `lexicon` value in a game type's `game_config` and is
+limited to letters, digits, hyphens and underscores. Both `backend-web` and `backend-worker`
+need the directory, because a game started by a delegated agent is dealt inside the worker.
+The staging overlay mounts the host directory `${SMAP_GAMES_LEXICON_HOST_DIR}` (default
+`deploy/compose/data/lexicons`) read-only at `/srv/lexicons` and sets the variable for both
+services. A configured path that is not a directory is logged at startup as a mount that did not
+happen.
+
+### 7b.2 Pack format
+
+A pack is a JSON object with `format` (currently `1`), a `version` string recorded on every game
+played under it, an optional `equivalents` list of tile groups that are interchangeable, and
+the `component` and `character` entry lists. Each entry has the resulting `text` and, for
+component entries, the `parts` that form it. A pack is limited to 32 MiB and 500,000 entries per
+list; anything larger or malformed is refused when a game starts, and the facilitator sees only
+that the pack is unavailable. The reason, which names the pack and never a path, is written to
+the backend log. `backend/tests/fixtures/rummy/fixture.json` is a small working example.
+
+### 7b.3 Updating a pack
+
+Packs are read on demand and cached by file modification time and size, so replacing a file takes
+effect in each process without a restart. A game already running validates its later plays against
+the replacement while its recorded lexicon version stays the one it was dealt under, so replace a
+pack between rounds. Replace the file atomically (write to a temporary name in the same directory,
+then rename) so that no request reads a half-written pack.
+
+---
+
 ## 8. Runbooks (selected high-impact scenarios)
 
 ### 8.1 "Vault is sealed after host restart"

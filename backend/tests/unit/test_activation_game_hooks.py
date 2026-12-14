@@ -149,6 +149,23 @@ class TestStart:
             await _start(svc, project_id, room_id, type_id)
         svc._notices.write.assert_not_awaited()
 
+    async def test_a_game_start_runs_in_a_savepoint_and_a_worksheet_start_does_not(self) -> None:
+        """A delegated start reports the failure to the model and lets the turn commit,
+        so the undo has to be the start's own, not the request's rollback."""
+        project_id, room_id, type_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        activation = _activation(room_id, type_id)
+        seen: dict[bool, int] = {}
+        for game in (True, False):
+            repo = MagicMock(
+                create_active=AsyncMock(return_value=activation.id), get=AsyncMock(return_value=activation)
+            )
+            svc = _service(
+                repo, MagicMock(get=AsyncMock(return_value=_type(project_id, type_id, game=game))), _games()
+            )
+            await _start(svc, project_id, room_id, type_id)
+            seen[game] = svc._db.begin_nested.call_count
+        assert seen == {True: 1, False: 0}
+
     async def test_joining_a_round_already_running_deals_no_second_game(self) -> None:
         project_id, room_id, type_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
         running = _activation(room_id, type_id)

@@ -13,6 +13,7 @@ all four are scanned for tile values that only a rack holds.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -29,18 +30,37 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.v1 import activity_games as game_routes
+from app.plugins.activity_validators import register_first_party_validators
 from contexts.activities.application import game_service
+from contexts.activities.application.activity_context_provider import ActivityContextProvider
 from contexts.activities.application.game_lexicons import configure_lexicon_directory
 from contexts.activities.application.game_service import GameService
 from contexts.activities.application.platform_events import PlatformActivityEvents
-from contexts.activities.domain.game import parse_game_config, playable_entries
+from contexts.activities.application.submission_service import SubmissionService
+from contexts.activities.domain.game import (
+    GAME_TURN_PAYLOAD_SCHEMA,
+    GAME_TURN_VALIDATOR_ID,
+    Move,
+    MoveKind,
+    build_turn_payload,
+    parse_game_config,
+    playable_entries,
+)
+from contexts.activities.domain.game.errors import GameSubmissionRefused
 from contexts.activities.domain.models import ValidatorKind
 from contexts.activities.infrastructure import tables as at
 from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack
 from contexts.activities.infrastructure.repositories.activation_repo import ActivationRepository
 from contexts.activities.infrastructure.repositories.game_repo import GameRepository, StoredGame
+from contexts.activities.infrastructure.repositories.submission_repo import ActivitySubmissionRepository
 from contexts.activities.infrastructure.repositories.type_repo import ActivityTypeRepository
 from contexts.activities.interfaces.error_mapping import register as register_activities_errors
+from contexts.activities.interfaces.facade import ActivitiesFacade
+from contexts.conversation.application.research_export_builder import (
+    GameMoveRow,
+    GameRow,
+    ResearchExportBuilder,
+)
 from contexts.conversation.infrastructure import tables as ct
 from contexts.identity.infrastructure.tables import users as users_t
 from shared_kernel.auth.dependencies import current_principal
@@ -132,6 +152,8 @@ async def room(
 ) -> AsyncIterator[GameRoom]:
     project_id, owner_id = project
     outsider_id = uuid.uuid4()
+    # Another test clears the process-wide validator registry.
+    register_first_party_validators()
     configure_lexicon_directory(_FIXTURES)
     try:
         async with sessionmaker() as session:
@@ -148,9 +170,9 @@ async def room(
                 project_id=project_id,
                 key=f"rummy-{uuid.uuid4().hex[:10]}",
                 name="rummy routes itest",
-                payload_schema={"type": "object"},
+                payload_schema=GAME_TURN_PAYLOAD_SCHEMA,
                 validator_kind=ValidatorKind.IN_PROCESS,
-                validator_config={"validator_id": "filled_count", "min_filled": 1},
+                validator_config={"validator_id": GAME_TURN_VALIDATOR_ID},
                 retention_days=None,
                 expose_payload_to_agent=True,
                 echo_includes_content=False,
@@ -659,7 +681,55 @@ class TestNothingPrivateLeaves:
                 .scalars()
                 .all()
             )
+            submission_rows = (
+                (
+                    await session.execute(
+                        sa.text(
+                            "SELECT row_to_json(s)::text FROM activity_submissions s WHERE chatroom_id = :c"
+                        ),
+                        {"c": room.chatroom_id},
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert len(submission_rows) == 2, "a draw and a play each left a submission to scan"
         transcripts += [("audit", row) for row in audit_rows] + [("moves", row) for row in move_rows]
+        transcripts += [("submissions", row) for row in submission_rows]
+
+        # What an agent is told, and what a researcher downloads.
+        async with sessionmaker() as session:
+            state_block = await ActivityContextProvider(session).state(chatroom_id=room.chatroom_id)
+            facade = ActivitiesFacade(session)
+            exported_games = await facade.list_games_for_research_export(chatroom_ids=[room.chatroom_id])
+            exported_submissions = await facade.list_submissions_for_research_export(
+                chatroom_ids=[room.chatroom_id]
+            )
+        assert "Sets on the table (1):" in state_block, "the state block did not show the game"
+        files = ResearchExportBuilder().build_files(
+            workspace_id=uuid.uuid4(),
+            room_count=1,
+            submissions=[],
+            observations=[],
+            messages=[],
+            agent_key_map={},
+            games=[
+                GameRow(
+                    **{name: getattr(g, name) for name in GameRow.__dataclass_fields__ if name != "moves"},
+                    moves=tuple(
+                        GameMoveRow(**{n: getattr(m, n) for n in GameMoveRow.__dataclass_fields__})
+                        for m in g.moves
+                    ),
+                )
+                for g in exported_games
+            ],
+        )
+        assert len(files["game_moves.csv"].splitlines()) == 3, "a draw and a play are the two rows exported"
+        transcripts += [
+            ("state block", state_block),
+            ("export", files["game_summary.csv"] + files["game_moves.csv"]),
+            ("export submissions", repr(exported_submissions)),
+        ]
 
         # Each viewer's own rack may appear in that viewer's response, so a value is only
         # checkable against a transcript it could not legitimately appear in.
@@ -674,7 +744,11 @@ class TestNothingPrivateLeaves:
                 f"seat {viewer_seat} was shown another rack or the pile"
             )
 
-        non_viewer = [(name, text) for name, text in transcripts if name in {"audit", "moves"}]
+        non_viewer = [
+            (name, text)
+            for name, text in transcripts
+            if name in {"audit", "moves", "submissions", "state block", "export", "export submissions"}
+        ]
         assert non_viewer
         for name, text in non_viewer:
             leaked = [v for v in everyone_private - public_values if v in text]
@@ -687,3 +761,201 @@ class TestNothingPrivateLeaves:
         draw_rows = [json.loads(r) for r in move_rows if json.loads(r)["kind"] == "draw"]
         assert draw_rows
         assert all(r["added"] == [] and r["removed"] == [] and r["placed"] == 0 for r in draw_rows)
+
+
+async def _moves(sessionmaker: async_sessionmaker[AsyncSession], game_id: uuid.UUID) -> list[Move]:
+    async with sessionmaker() as session:
+        stored = await GameRepository(session).list_moves(game_id)
+    return [
+        Move(
+            kind=MoveKind(m.kind),
+            seat=m.seat,
+            turn=m.turn,
+            automatic=m.automatic,
+            added=m.added,
+            removed=m.removed,
+            placed=m.placed,
+        )
+        for m in stored
+    ]
+
+
+def _a_move() -> Move:
+    return Move(kind=MoveKind.PLAY, seat=0, turn=1, automatic=False, added=((1, 2),), placed=2)
+
+
+async def _submissions(sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom) -> list[sa.Row[Any]]:
+    async with sessionmaker() as session:
+        return list(
+            (
+                await session.execute(
+                    sa.select(
+                        at.activity_submissions.c.session_id,
+                        at.activity_submissions.c.attempt_no,
+                        at.activity_submissions.c.payload,
+                        at.activity_submissions.c.validation_status,
+                        at.activity_submissions.c.is_valid,
+                        at.activity_submissions.c.judge_status,
+                        at.activity_submissions.c.producer_user_id,
+                        at.activity_submissions.c.producer_kind,
+                        at.activity_submissions.c.agent_digest,
+                        at.activity_submissions.c.type_version,
+                    )
+                    .where(at.activity_submissions.c.chatroom_id == room.chatroom_id)
+                    .order_by(at.activity_submissions.c.created_at, at.activity_submissions.c.attempt_no)
+                )
+            ).all()
+        )
+
+
+class TestTurnSubmissions:
+    """AC-11: a committed turn is one valid submission in the actor's session."""
+
+    async def test_each_committed_turn_is_one_valid_submission_in_the_actors_session(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        first = await _stored(sessionmaker, room)
+        mover = _mover(first)
+        draw = await _call(sessionmaker, room.guest(mover), "POST", f"{room.url}/draws", {"base_version": 0})
+        assert draw.status_code == 200, draw.text
+        second = await _stored(sessionmaker, room)
+        player = _mover(second)
+        play = await _call(
+            sessionmaker,
+            room.guest(player),
+            "POST",
+            f"{room.url}/plays",
+            {"base_version": 1, "table": _legal_table(second)},
+        )
+        assert play.status_code == 200, play.text
+
+        rows = await _submissions(sessionmaker, room)
+        assert [r.payload["action"] for r in rows] == ["draw", "play"]
+        assert [r.payload["turn"] for r in rows] == [1, 2]
+        assert [r.producer_user_id for r in rows] == [mover, player]
+        assert {r.producer_kind for r in rows} == {"guest"}
+        assert [r.session_id for r in rows] == [
+            first.seats[first.state.seat].session_id,
+            second.seats[second.state.seat].session_id,
+        ]
+        assert all(r.validation_status == "validated" and r.is_valid is True for r in rows)
+        assert all(r.judge_status is None for r in rows)
+        assert all(r.attempt_no == 1 for r in rows)
+        assert rows[1].payload == build_turn_payload((await _moves(sessionmaker, second.id))[-1])
+        assert rows[1].agent_digest.startswith("turn 2: play")
+
+    async def test_the_dashboard_valid_count_rises_with_each_turn(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        async def valid_count() -> int:
+            async with sessionmaker() as session:
+                aggregates = await ActivitySubmissionRepository(session).round_aggregates(
+                    activation_ids=[room.activation_id]
+                )
+            return aggregates[0].valid_count if aggregates else 0
+
+        assert await valid_count() == 0
+        for version in range(2):
+            stored = await _stored(sessionmaker, room)
+            response = await _call(
+                sessionmaker,
+                room.guest(_mover(stored)),
+                "POST",
+                f"{room.url}/draws",
+                {"base_version": version},
+            )
+            assert response.status_code == 200, response.text
+            assert await valid_count() == version + 1
+
+    async def test_a_seats_second_turn_takes_the_next_attempt_number(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        for version in range(4):
+            stored = await _stored(sessionmaker, room)
+            response = await _call(
+                sessionmaker,
+                room.guest(_mover(stored)),
+                "POST",
+                f"{room.url}/draws",
+                {"base_version": version},
+            )
+            assert response.status_code == 200, response.text
+        rows = await _submissions(sessionmaker, room)
+        by_session: dict[uuid.UUID, list[int]] = {}
+        for row in rows:
+            by_session.setdefault(row.session_id, []).append(row.attempt_no)
+        assert sorted(by_session.values()) == [[1], [1], [1, 2]]
+        # The pile held three tiles, so the fourth draw found it empty and is a pass.
+        assert [r.payload["action"] for r in rows] == ["draw", "draw", "draw", "pass"]
+
+    async def test_a_turn_writes_no_room_message(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        async def messages() -> int:
+            async with sessionmaker() as session:
+                return int(
+                    (
+                        await session.execute(
+                            sa.select(sa.func.count())
+                            .select_from(ct.messages)
+                            .where(ct.messages.c.chatroom_id == room.chatroom_id)
+                        )
+                    ).scalar_one()
+                )
+
+        before = await messages()
+        stored = await _stored(sessionmaker, room)
+        response = await _call(
+            sessionmaker, room.guest(_mover(stored)), "POST", f"{room.url}/draws", {"base_version": 0}
+        )
+        assert response.status_code == 200, response.text
+        assert await messages() == before
+
+    async def test_a_rejected_move_leaves_no_submission(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        response = await _call(
+            sessionmaker, room.guest(_mover(stored)), "POST", f"{room.url}/draws", {"base_version": 7}
+        )
+        assert response.status_code == 409
+        assert await _submissions(sessionmaker, room) == []
+
+    async def test_an_expired_turn_is_recorded_for_the_seat_whose_clock_ran_out(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        late = stored.state.turn_deadline + dt.timedelta(seconds=5)
+        with patch.object(game_service, "now", return_value=late):
+            response = await _call(sessionmaker, room.owner, "GET", room.url)
+        assert response.status_code == 200, response.text
+        assert response.json()["version"] == 1
+        (row,) = await _submissions(sessionmaker, room)
+        assert row.session_id == stored.seats[stored.state.seat].session_id
+        assert row.producer_user_id == _mover(stored)
+        assert row.payload["automatic"] is True
+        assert row.is_valid is True
+
+    async def test_a_participant_cannot_submit_a_turn_by_hand(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        async with sessionmaker() as session:
+            activity_type = await ActivityTypeRepository(session).get(
+                (await ActivationRepository(session).get(room.activation_id)).activity_type_id  # type: ignore[union-attr]
+            )
+            assert activity_type is not None
+            with pytest.raises(GameSubmissionRefused):
+                await SubmissionService(session, activation_repo=ActivationRepository(session)).submit(
+                    project_id=room.project_id,
+                    activity_type_id=activity_type.id,
+                    chatroom_id=room.chatroom_id,
+                    producer_user_id=_mover(stored),
+                    subject_user_id=_mover(stored),
+                    caller_user_id=_mover(stored),
+                    payload=build_turn_payload(_a_move()),
+                    actor_user_id=_mover(stored),
+                    actor_ip=None,
+                    producer_is_guest=True,
+                )
+        assert await _submissions(sessionmaker, room) == []

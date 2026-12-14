@@ -14,7 +14,8 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Sequence
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from loguru import logger
@@ -40,6 +41,7 @@ from contexts.activities.domain.errors import (
     SubmissionNotFound,
     SubmissionPayloadInvalid,
 )
+from contexts.activities.domain.game.errors import GameSubmissionRefused
 from contexts.activities.domain.models import (
     ActivityActivation,
     ActivitySession,
@@ -73,6 +75,23 @@ def _ensure_payload_valid(payload_schema: dict[str, Any], payload: dict[str, obj
     errors = payload_errors(payload_schema, dict(payload))
     if errors:
         raise SubmissionPayloadInvalid("; ".join(errors[:_MAX_ECHO_ERRORS]))
+
+
+@dataclass(frozen=True, slots=True)
+class _Verdict:
+    status: ValidationStatus
+    is_valid: bool | None
+    error_class: str | None
+    sub_scores: dict[str, Any]
+    latency_ms: int | None
+    validated_at: datetime | None
+    detail: str | None
+
+
+def _retain_until(activity_type: ActivityType, created_ts: datetime) -> datetime | None:
+    if not activity_type.retention_days:
+        return None
+    return created_ts + timedelta(days=activity_type.retention_days)
 
 
 class SubmissionService:
@@ -113,6 +132,10 @@ class SubmissionService:
             activity_type_id=activity_type_id,
             project_id=project_id,
         )
+        # A game's turns are recorded by the game with server-built payloads; a
+        # participant-supplied one would be a forged move in the research data.
+        if activity_type.is_game:
+            raise GameSubmissionRefused(str(activity_type_id))
         # A submission writes into a per-subject attempt history, so a member may
         # only submit as themselves (caller_user_id=None is the admin arm). Ordered
         # AFTER the type isolation so a cross-tenant probe still 404s on the type.
@@ -247,6 +270,90 @@ class SubmissionService:
             return JudgeStatus.SKIPPED, SKIP_JUDGE_CAP
         return JudgeStatus.PENDING, None
 
+    async def _verdict_for(
+        self, activity_type: ActivityType, payload: dict[str, object], created_ts: datetime
+    ) -> _Verdict:
+        """Run the type's in-process validator now, or leave the verdict ``pending``."""
+        if activity_type.validator_kind is not ValidatorKind.IN_PROCESS:
+            return _Verdict(ValidationStatus.PENDING, None, None, {}, None, None, None)
+        start = time.monotonic()
+        try:
+            result = await InProcessValidator(self._db).validate(
+                activity_type=activity_type, payload=dict(payload)
+            )
+        except Exception:
+            # A first-party scorer bug must not lose the participant's
+            # submission: record it as ``error`` (mirrors the async path's
+            # ValidatorUnavailable -> error) rather than 500-ing the request.
+            # A DB error inside the scorer poisons the txn and still surfaces
+            # on the insert below, which is the correct outcome for infra
+            # failures.
+            logger.bind(activity_type_id=str(activity_type.id)).warning(
+                "in-process validator raised; recording error verdict", exc_info=True
+            )
+            return _Verdict(
+                ValidationStatus.ERROR,
+                None,
+                "validator_error",
+                {},
+                int((time.monotonic() - start) * 1000),
+                created_ts,
+                None,
+            )
+        return _Verdict(
+            ValidationStatus.VALIDATED,
+            result.is_valid,
+            result.error_class,
+            result.sub_scores,
+            int((time.monotonic() - start) * 1000),
+            created_ts,
+            result.detail,
+        )
+
+    async def record_game_turn(
+        self,
+        *,
+        activity_type: ActivityType,
+        session_id: uuid.UUID,
+        chatroom_id: uuid.UUID,
+        producer_user_id: uuid.UUID,
+        producer_is_guest: bool,
+        payload: dict[str, object],
+    ) -> uuid.UUID:
+        """Record one committed game turn as a submission in the acting seat's session.
+
+        A narrower path than :meth:`_record` on purpose: no room echo, because the
+        board already shows the move and a message per turn would flood the room;
+        no judge state, because a turn is counts and not an answer; and no activity
+        signal, so a turn can neither wake an agent nor count toward the
+        everyone-has-submitted rule. The caller holds the activation and game locks,
+        which is what makes the attempt number safe; the session lock here is the
+        same one a submission takes.
+        """
+        if await self._session_repo.lock_for_update(session_id) is None:
+            raise SessionNotFound(str(session_id))
+        attempt_no = await self._sub_repo.next_attempt_no(session_id)
+        created_ts = now()
+        verdict = await self._verdict_for(activity_type, payload, created_ts)
+        return await self._sub_repo.insert(
+            session_id=session_id,
+            activity_type_id=activity_type.id,
+            chatroom_id=chatroom_id,
+            producer_user_id=producer_user_id,
+            payload=dict(payload),
+            attempt_no=attempt_no,
+            validation_status=verdict.status,
+            is_valid=verdict.is_valid,
+            error_class=verdict.error_class,
+            sub_scores=verdict.sub_scores,
+            latency_ms=verdict.latency_ms,
+            retain_until=_retain_until(activity_type, created_ts),
+            validated_at=verdict.validated_at,
+            agent_digest=build_agent_digest(payload=dict(payload), detail=verdict.detail),
+            producer_is_guest=producer_is_guest,
+            type_version=activity_type.version,
+        )
+
     async def _record(
         self,
         *,
@@ -288,55 +395,16 @@ class SubmissionService:
         attempt_no = await self._sub_repo.next_attempt_no(session.id)
 
         created_ts = now()
-        retain_until = (
-            created_ts + timedelta(days=activity_type.retention_days)
-            if activity_type.retention_days
-            else None
-        )
+        retain_until = _retain_until(activity_type, created_ts)
 
-        latency_ms: int | None
-        is_valid: bool | None
-        error_class: str | None
-        detail: str | None
-        if activity_type.validator_kind is ValidatorKind.IN_PROCESS:
-            start = time.monotonic()
-            try:
-                result = await InProcessValidator(self._db).validate(
-                    activity_type=activity_type, payload=dict(payload)
-                )
-            except Exception:
-                # A first-party scorer bug must not lose the participant's
-                # submission: record it as ``error`` (mirrors the async path's
-                # ValidatorUnavailable -> error) rather than 500-ing the request.
-                # A DB error inside the scorer poisons the txn and still surfaces
-                # on the insert below, which is the correct outcome for infra
-                # failures.
-                latency_ms = int((time.monotonic() - start) * 1000)
-                logger.bind(activity_type_id=str(activity_type_id)).warning(
-                    "in-process validator raised; recording error verdict", exc_info=True
-                )
-                validation_status = ValidationStatus.ERROR
-                is_valid = None
-                error_class = "validator_error"
-                sub_scores = {}
-                validated_at = created_ts
-                detail = None
-            else:
-                latency_ms = int((time.monotonic() - start) * 1000)
-                validation_status = ValidationStatus.VALIDATED
-                is_valid = result.is_valid
-                error_class = result.error_class
-                sub_scores = result.sub_scores
-                validated_at = created_ts
-                detail = result.detail
-        else:
-            latency_ms = None
-            validation_status = ValidationStatus.PENDING
-            is_valid = None
-            error_class = None
-            sub_scores = {}
-            validated_at = None
-            detail = None
+        verdict = await self._verdict_for(activity_type, payload, created_ts)
+        validation_status = verdict.status
+        is_valid = verdict.is_valid
+        error_class = verdict.error_class
+        sub_scores = verdict.sub_scores
+        latency_ms = verdict.latency_ms
+        validated_at = verdict.validated_at
+        detail = verdict.detail
 
         # Always computed (payload-JSON fallback when no validator ``detail`` is
         # available yet); the two ActivityType flags gate presentation per

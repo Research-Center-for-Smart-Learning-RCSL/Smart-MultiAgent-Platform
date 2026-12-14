@@ -93,6 +93,23 @@ class _Activations:
         return self.activation if self.activation.status is ActivationStatus.ACTIVE else None
 
 
+class _Types:
+    def __init__(self) -> None:
+        self.activity_type: ActivityType | None = None
+
+    async def get(self, type_id: uuid.UUID) -> ActivityType | None:
+        return self.activity_type
+
+
+class _Submissions:
+    def __init__(self) -> None:
+        self.recorded: list[dict[str, Any]] = []
+
+    async def record_game_turn(self, **kwargs: Any) -> uuid.UUID:
+        self.recorded.append(kwargs)
+        return uuid.uuid4()
+
+
 class _Repo:
     def __init__(self, sessions: _Sessions, activations: _Activations) -> None:
         self.game: StoredGame | None = None
@@ -165,6 +182,9 @@ class _World:
         self.roster = roster
         self.activation = activation
         self.sessions = _Sessions()
+        self.types = _Types()
+        self.types.activity_type = _game_type()
+        self.submissions = _Submissions()
         self.activations = _Activations(activation)
         self.repo = _Repo(self.sessions, self.activations)
         self.lexicon = lexicon
@@ -176,6 +196,8 @@ class _World:
         self.service._repo = self.repo  # type: ignore[assignment]
         self.service._activations = self.activations  # type: ignore[assignment]
         self.service._sessions = self.sessions  # type: ignore[assignment]
+        self.service._types = self.types  # type: ignore[assignment]
+        self.service._submissions = self.submissions  # type: ignore[assignment]
 
 
 @pytest.fixture(scope="module")
@@ -511,3 +533,133 @@ class TestSharedLexicons:
                 await SHARED_LEXICONS.get("fixture")
         finally:
             configure_lexicon_directory(None)
+
+
+class TestTurnSubmissions:
+    """AC-11: every committed turn leaves exactly one submission, counts only."""
+
+    async def test_a_play_is_recorded_in_the_movers_session(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        mover = _mover(world)
+        seat = world.repo.game.state.seat  # type: ignore[union-attr]
+        table = _a_legal_table(world)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.play(chatroom_id=_CHATROOM, subject_id=mover, base_version=0, table=table)
+        (recorded,) = world.submissions.recorded
+        assert recorded["session_id"] == world.repo.game.seats[seat].session_id  # type: ignore[union-attr]
+        assert recorded["producer_user_id"] == mover
+        assert recorded["chatroom_id"] == _CHATROOM
+        assert recorded["payload"]["action"] == "play"
+        assert recorded["payload"]["turn"] == 1
+        assert recorded["payload"]["placed"] >= 1
+        assert recorded["payload"]["sets_added"] == 1
+
+    async def test_a_draw_is_recorded(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.draw(chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0)
+        (recorded,) = world.submissions.recorded
+        assert recorded["payload"] == {
+            "turn": 1,
+            "action": "draw",
+            "automatic": False,
+            "placed": 0,
+            "sets_added": 0,
+            "sets_removed": 0,
+        }
+
+    async def test_a_rejected_play_records_nothing(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        with (
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=_T0),
+            pytest.raises(GameVersionConflict),
+        ):
+            await world.service.draw(chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=9)
+        assert world.submissions.recorded == []
+
+    async def test_an_automatic_turn_belongs_to_the_seat_whose_clock_ran_out(
+        self, lexicon: PackLexicon
+    ) -> None:
+        world = await _started(lexicon, 3)
+        first = world.repo.game.seats[world.repo.game.state.seat]  # type: ignore[union-attr]
+        reader = next(p for p in world.repo.game.seats if p is not first)  # type: ignore[union-attr]
+        later = _T0 + dt.timedelta(seconds=65)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=later):
+            await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=reader.subject_id)
+        (recorded,) = world.submissions.recorded
+        assert recorded["session_id"] == first.session_id
+        assert recorded["producer_user_id"] == first.subject_id
+        assert recorded["payload"]["automatic"] is True
+
+    async def test_a_move_after_an_expired_turn_records_both_in_order(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        later = _T0 + dt.timedelta(seconds=65)
+        game = world.repo.game
+        assert game is not None
+        second = game.seats[(game.state.seat + 1) % 3].subject_id
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=later):
+            await world.service.draw(chatroom_id=_CHATROOM, subject_id=second, base_version=1)
+        assert [r["payload"]["turn"] for r in world.submissions.recorded] == [1, 2]
+        assert [r["payload"]["automatic"] for r in world.submissions.recorded] == [True, False]
+
+    async def test_ending_the_round_records_no_turn(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.finish_for_activation(world.activation.id)
+        assert world.submissions.recorded == []
+
+    async def test_the_activation_deadline_records_no_turn_of_its_own(self, lexicon: PackLexicon) -> None:
+        deadline = _T0 + dt.timedelta(seconds=90)
+        world = await _started(lexicon, 3, deadline_at=deadline)
+        with (
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=deadline + dt.timedelta(seconds=5)),
+        ):
+            await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+        assert [r["payload"]["action"] for r in world.submissions.recorded] == ["draw"]
+
+    async def test_a_missing_type_leaves_the_game_to_advance_unrecorded(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        world.types.activity_type = None
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            view = await world.service.draw(chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0)
+        assert view.version == 1
+        assert world.submissions.recorded == []
+
+    async def test_a_payload_holds_no_tile_value_or_id(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        table = _a_legal_table(world)
+        game = world.repo.game
+        assert game is not None
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.play(
+                chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0, table=table
+            )
+        (recorded,) = world.submissions.recorded
+        assert set(recorded["payload"]) == {
+            "turn",
+            "action",
+            "automatic",
+            "placed",
+            "sets_added",
+            "sets_removed",
+        }
+        assert all(isinstance(v, (int, str, bool)) for v in recorded["payload"].values())
+
+    async def test_a_read_that_resolves_time_takes_the_activation_lock_first(
+        self, lexicon: PackLexicon
+    ) -> None:
+        world = await _started(lexicon, 3)
+        with (
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=_T0 + dt.timedelta(seconds=65)),
+        ):
+            await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+        assert world.activations.calls == ["activation", "game"]
+
+    async def test_a_read_that_resolves_nothing_takes_no_lock(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        with patch.object(gs, "now", return_value=_T0 + dt.timedelta(seconds=5)):
+            await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+        assert world.activations.calls == []

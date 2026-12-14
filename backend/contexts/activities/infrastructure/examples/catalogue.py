@@ -36,7 +36,9 @@ from contexts.activities.application.validators.registry import (
     is_registered,
 )
 from contexts.activities.application.validators.schema import validate_schema_wellformed
-from contexts.activities.domain.errors import PayloadSchemaInvalid, ValidatorConfigInvalid
+from contexts.activities.domain.errors import ActivitiesError, PayloadSchemaInvalid, ValidatorConfigInvalid
+from contexts.activities.domain.game import assert_game_type_shape, parse_game_config
+from contexts.activities.domain.game.errors import GameConfigInvalid
 from contexts.activities.domain.group_consent import validate_group_config
 from contexts.activities.domain.models import TIME_LIMIT_MINUTES_RANGE, ValidatorKind
 
@@ -73,7 +75,10 @@ _TYPE_FIELDS = frozenset(
 # restrictive answer -- a missing field cannot silently make a course
 # collective. So the rule's own stated reason does not reach it, and requiring
 # it would mean editing four shipped types to declare a null.
-_OPTIONAL_TYPE_FIELDS = frozenset({"group_config", "default_time_limit_minutes"})
+#
+# ``game_config`` is optional for the same reason as ``group_config``: absent means
+# an ordinary worksheet, and a missing field cannot turn a course into a game.
+_OPTIONAL_TYPE_FIELDS = frozenset({"group_config", "default_time_limit_minutes", "game_config"})
 
 
 class CourseFileInvalid(ValueError):
@@ -107,6 +112,9 @@ class CourseActivityType:
     # [R30.46]: optional for the same reason; absent means no limit, which is
     # what every type had before limits existed.
     default_time_limit_minutes: int | None = None
+    # Chinese Rummy rules ([R30.50]); ``None`` for a worksheet type. A game type also
+    # carries the fixed turn payload schema and the ``game_turn`` validator.
+    game_config: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,6 +249,39 @@ def _parse_group_config(source: str, where: str, value: Any) -> dict[str, Any] |
     return dict(value)
 
 
+def _parse_game_config(
+    source: str,
+    where: str,
+    value: Any,
+    *,
+    group_config: dict[str, Any] | None,
+    payload_schema: dict[str, Any],
+    validator_kind: ValidatorKind,
+    validator_config: dict[str, Any],
+) -> dict[str, Any] | None:
+    """A course's game rules, held to the rules registration applies ([R30.50]).
+
+    The shape rule is the domain's own, so a course cannot install a game type the API
+    would refuse. A file that says ``null`` is an ordinary type.
+    """
+    if value is None:
+        return None
+    try:
+        if group_config is not None:
+            raise GameConfigInvalid("a game type cannot also declare group_config")
+        config = parse_game_config(value).to_dict()
+        assert_game_type_shape(
+            config,
+            payload_schema=payload_schema,
+            validator_kind=validator_kind,
+            validator_config=validator_config,
+            creativity_scoring=None,
+        )
+    except ActivitiesError as exc:
+        raise _fail(source, f"{where}.game_config", str(exc)) from exc
+    return config
+
+
 def _parse_time_limit(source: str, where: str, value: Any) -> int | None:
     if value is None:
         return None
@@ -269,23 +310,34 @@ def _parse_activity_type(source: str, index: int, data: Any) -> CourseActivityTy
         raise _fail(source, f"{where}.validator_kind", f"{kind!r} is not one of {allowed}") from exc
 
     payload_schema = _parse_payload_schema(source, where, data["payload_schema"])
+    validator_config = _parse_validator_config(
+        source,
+        where,
+        data["validator_config"],
+        validator_kind=validator_kind,
+        payload_schema=payload_schema,
+    )
+    group_config = _parse_group_config(source, where, data.get("group_config"))
     return CourseActivityType(
         key=key,
         name=_require_str(source, where, data, "name"),
         payload_schema=payload_schema,
-        validator_config=_parse_validator_config(
-            source,
-            where,
-            data["validator_config"],
-            validator_kind=validator_kind,
-            payload_schema=payload_schema,
-        ),
+        validator_config=validator_config,
         validator_kind=validator_kind,
         retention_days=_parse_retention_days(source, where, data["retention_days"]),
         expose_payload_to_agent=_require_bool(source, where, data, "expose_payload_to_agent"),
         echo_includes_content=_require_bool(source, where, data, "echo_includes_content"),
-        group_config=_parse_group_config(source, where, data.get("group_config")),
+        group_config=group_config,
         default_time_limit_minutes=_parse_time_limit(source, where, data.get("default_time_limit_minutes")),
+        game_config=_parse_game_config(
+            source,
+            where,
+            data.get("game_config"),
+            group_config=group_config,
+            payload_schema=payload_schema,
+            validator_kind=validator_kind,
+            validator_config=validator_config,
+        ),
     )
 
 

@@ -27,6 +27,8 @@ from contexts.activities.domain.game import (
     EndReason,
     GameState,
     GameStatus,
+    Move,
+    MoveKind,
     generate_deal,
     parse_game_config,
     start_game,
@@ -510,3 +512,108 @@ class TestConcurrentTurns:
             assert stored is not None
             moves = await repo.list_moves(stored.id)
         assert [(m.n, m.kind, m.automatic) for m in moves] == [(1, "draw", True)]
+
+
+class TestResearchExport:
+    """AC-12: the export projection carries public facts and nothing from a rack."""
+
+    async def _seed(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> tuple[GameState, Move]:
+        async with sessionmaker() as session:
+            stored, state = await _create(session, table)
+            repo = GameRepository(session)
+            # Two tiles from the first rack stand for a set placed on the table, and a
+            # third is drawn: the projection must show the first two and not the rest.
+            played = state.hands[0][:2]
+            move = Move(kind=MoveKind.PLAY, seat=0, turn=1, automatic=False, added=(tuple(played),), placed=2)
+            await repo.append_moves(stored.id, 1, [move])
+            await repo.append_moves(stored.id, 2, [Move(kind=MoveKind.DRAW, seat=1, turn=2, automatic=True)])
+            await session.commit()
+        return state, move
+
+    async def test_a_game_projects_its_room_roster_and_log(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        state, move = await self._seed(sessionmaker, table)
+        async with sessionmaker() as session:
+            (game,) = await GameRepository(session).list_for_research_export(chatroom_ids=[table.room])
+        assert game.chatroom_id == table.room
+        assert game.activation_id == table.activation_id
+        assert game.status == "active"
+        assert (game.end_reason, game.finished_at) == (None, None)
+        assert game.seats == tuple((uid, False) for uid in table.users)
+        assert game.lexicon_version == "fixture-1"
+        assert game.config["turn_seconds"] == 60
+        assert [(m.n, m.seat, m.kind, m.automatic, m.placed) for m in game.moves] == [
+            (1, 0, "play", False, 2),
+            (2, 1, "draw", True, 0),
+        ]
+        assert game.moves[0].added == (tuple(state.tiles[i] for i in move.added[0]),)
+        assert game.moves[0].removed == ()
+        assert (game.moves[1].added, game.moves[1].removed) == ((), ())
+
+    async def test_the_type_key_names_the_game(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        await self._seed(sessionmaker, table)
+        async with sessionmaker() as session:
+            (game,) = await GameRepository(session).list_for_research_export(chatroom_ids=[table.room])
+            key = (
+                await session.execute(
+                    sa.select(at.activity_types.c.key).where(at.activity_types.c.id == table.type_id)
+                )
+            ).scalar_one()
+        assert game.activity_type_key == key
+
+    async def test_nothing_in_a_rack_reaches_the_projection(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        state, move = await self._seed(sessionmaker, table)
+        async with sessionmaker() as session:
+            games = await GameRepository(session).list_for_research_export(chatroom_ids=[table.room])
+        played = {state.tiles[i] for i in move.added[0]}
+        unplayed = {state.tiles[i] for hand in state.hands for i in hand} | {
+            state.tiles[i] for i in state.pile
+        }
+        withheld = unplayed - played
+        assert withheld, "the scan would be vacuous: every private value is also public"
+        text = repr(games)
+        assert not [v for v in withheld if v in text]
+        fields = {name for g in games for name in g.__dataclass_fields__}
+        assert not fields & {"tiles", "pile", "hands", "seed", "rack"}
+
+    async def test_a_finished_game_reports_its_end(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        async with sessionmaker() as session:
+            stored, state = await _create(session, table)
+            await GameRepository(session).save(stored, finish(state, EndReason.TIME_UP))
+            await session.commit()
+        async with sessionmaker() as session:
+            (game,) = await GameRepository(session).list_for_research_export(chatroom_ids=[table.room])
+        assert (game.status, game.end_reason) == ("finished", "time_up")
+        assert game.finished_at is not None
+
+    async def test_other_rooms_and_empty_requests_find_nothing(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        await self._seed(sessionmaker, table)
+        async with sessionmaker() as session:
+            repo = GameRepository(session)
+            assert await repo.list_for_research_export(chatroom_ids=[uuid.uuid4()]) == []
+            assert await repo.list_for_research_export(chatroom_ids=[]) == []
+
+    async def test_the_date_range_selects_by_when_the_game_started(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        await self._seed(sessionmaker, table)
+        async with sessionmaker() as session:
+            repo = GameRepository(session)
+            (game,) = await repo.list_for_research_export(chatroom_ids=[table.room])
+            before = game.created_at - dt.timedelta(seconds=1)
+            after = game.created_at + dt.timedelta(seconds=1)
+            assert await repo.list_for_research_export(chatroom_ids=[table.room], created_after=before)
+            assert not await repo.list_for_research_export(chatroom_ids=[table.room], created_after=after)
+            assert await repo.list_for_research_export(chatroom_ids=[table.room], created_before=after)
+            assert not await repo.list_for_research_export(chatroom_ids=[table.room], created_before=before)

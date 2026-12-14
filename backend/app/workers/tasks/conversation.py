@@ -387,6 +387,8 @@ async def research_data_export(
     from contexts.conversation.application import research_export_access, research_export_service
     from contexts.conversation.application.research_export_builder import (
         AlertRow,
+        GameMoveRow,
+        GameRow,
         MessageRow,
         NoticeRow,
         ObservationRow,
@@ -556,6 +558,42 @@ async def research_data_export(
                 )
             ]
 
+            games = [
+                GameRow(
+                    chatroom_id=g.chatroom_id,
+                    activation_id=g.activation_id,
+                    activity_type_key=g.activity_type_key,
+                    status=g.status,
+                    end_reason=g.end_reason,
+                    turns=g.turns,
+                    dismantles_used=g.dismantles_used,
+                    config=g.config,
+                    lexicon_version=g.lexicon_version,
+                    created_at=g.created_at,
+                    finished_at=g.finished_at,
+                    seats=g.seats,
+                    moves=tuple(
+                        GameMoveRow(
+                            n=m.n,
+                            seat=m.seat,
+                            turn=m.turn,
+                            kind=m.kind,
+                            automatic=m.automatic,
+                            placed=m.placed,
+                            added=m.added,
+                            removed=m.removed,
+                            created_at=m.created_at,
+                        )
+                        for m in g.moves
+                    ),
+                )
+                for g in await ActivitiesFacade(session).list_games_for_research_export(
+                    chatroom_ids=room_ids,
+                    created_after=state.created_after,
+                    created_before=state.created_before,
+                )
+            ]
+
             agent_ids: set[uuid.UUID] = set()
             for n in notices:
                 agent_ids.update((n.analyst_agent_id, n.teacher_agent_id))
@@ -590,6 +628,7 @@ async def research_data_export(
                 alerts=alerts,
                 notices=notices,
                 peer_reviews=peer_reviews,
+                games=games,
             )
 
         if not await research_export_service.mark_ready(

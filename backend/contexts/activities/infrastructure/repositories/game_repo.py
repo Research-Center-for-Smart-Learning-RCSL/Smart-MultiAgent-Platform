@@ -26,6 +26,7 @@ from contexts.activities.domain.game import (
     parse_game_config,
 )
 from contexts.activities.domain.game.errors import GameVersionConflict
+from contexts.activities.domain.models import ResearchExportGame, ResearchExportGameMove
 from contexts.activities.infrastructure import tables as t
 from shared_kernel.auth.clients import now
 from shared_kernel.db.rowcount import rowcount
@@ -34,6 +35,8 @@ _GAME = t.activity_games
 _HANDS = t.activity_game_hands
 _MOVES = t.activity_game_moves
 _SESSIONS = t.activity_sessions
+_ACTIVATIONS = t.activity_activations
+_TYPES = t.activity_types
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +240,110 @@ class GameRepository:
                 for i, move in enumerate(moves)
             ],
         )
+
+    async def list_for_research_export(
+        self,
+        *,
+        chatroom_ids: Sequence[uuid.UUID],
+        created_after: dt.datetime | None = None,
+        created_before: dt.datetime | None = None,
+    ) -> list[ResearchExportGame]:
+        """Games of these rooms for the research export ([R30.54]), oldest first.
+
+        ``tiles`` is read only to turn a played set's ids into face values; the
+        racks, the pile and the seed are never selected, so nothing private can reach
+        the projection however it is later extended.
+        """
+        clauses: list[sa.ColumnElement[bool]] = [_ACTIVATIONS.c.chatroom_id.in_(list(chatroom_ids))]
+        if created_after:
+            clauses.append(_GAME.c.created_at >= created_after)
+        if created_before:
+            clauses.append(_GAME.c.created_at < created_before)
+        games = (
+            await self._db.execute(
+                sa.select(
+                    _GAME.c.id,
+                    _GAME.c.activation_id,
+                    _GAME.c.status,
+                    _GAME.c.end_reason,
+                    _GAME.c.turn,
+                    _GAME.c.dismantles_used,
+                    _GAME.c.config,
+                    _GAME.c.lexicon_version,
+                    _GAME.c.tiles,
+                    _GAME.c.created_at,
+                    _GAME.c.finished_at,
+                    _ACTIVATIONS.c.chatroom_id,
+                    _TYPES.c.key.label("type_key"),
+                )
+                .select_from(
+                    _GAME.join(_ACTIVATIONS, _ACTIVATIONS.c.id == _GAME.c.activation_id).join(
+                        _TYPES, _TYPES.c.id == _ACTIVATIONS.c.activity_type_id
+                    )
+                )
+                .where(sa.and_(*clauses))
+                .order_by(_GAME.c.created_at, _GAME.c.id)
+            )
+        ).all()
+        if not games:
+            return []
+        game_ids = [g.id for g in games]
+        seat_rows = (
+            await self._db.execute(
+                sa.select(
+                    _HANDS.c.game_id,
+                    _HANDS.c.seat,
+                    _SESSIONS.c.subject_user_id,
+                    _SESSIONS.c.subject_kind,
+                )
+                .select_from(_HANDS.join(_SESSIONS, _SESSIONS.c.id == _HANDS.c.session_id))
+                .where(_HANDS.c.game_id.in_(game_ids))
+                .order_by(_HANDS.c.game_id, _HANDS.c.seat)
+            )
+        ).all()
+        move_rows = (
+            await self._db.execute(
+                sa.select(_MOVES).where(_MOVES.c.game_id.in_(game_ids)).order_by(_MOVES.c.game_id, _MOVES.c.n)
+            )
+        ).all()
+        seats: dict[uuid.UUID, list[tuple[uuid.UUID, bool]]] = {}
+        for row in seat_rows:
+            seats.setdefault(row.game_id, []).append((row.subject_user_id, row.subject_kind == "guest"))
+        faces = {g.id: [str(v) for v in g.tiles] for g in games}
+        moves: dict[uuid.UUID, list[ResearchExportGameMove]] = {}
+        for m in move_rows:
+            face = faces[m.game_id]
+            moves.setdefault(m.game_id, []).append(
+                ResearchExportGameMove(
+                    n=m.n,
+                    seat=m.seat,
+                    turn=m.turn,
+                    kind=m.kind,
+                    automatic=m.automatic,
+                    placed=m.placed,
+                    added=tuple(tuple(face[int(i)] for i in s) for s in m.added),
+                    removed=tuple(tuple(face[int(i)] for i in s) for s in m.removed),
+                    created_at=m.created_at,
+                )
+            )
+        return [
+            ResearchExportGame(
+                chatroom_id=g.chatroom_id,
+                activation_id=g.activation_id,
+                activity_type_key=g.type_key,
+                status=g.status,
+                end_reason=g.end_reason,
+                turns=g.turn,
+                dismantles_used=g.dismantles_used,
+                config=dict(g.config),
+                lexicon_version=g.lexicon_version,
+                created_at=g.created_at,
+                finished_at=g.finished_at,
+                seats=tuple(seats.get(g.id, ())),
+                moves=tuple(moves.get(g.id, ())),
+            )
+            for g in games
+        ]
 
     async def list_moves(self, game_id: uuid.UUID) -> list[StoredMove]:
         rows = (

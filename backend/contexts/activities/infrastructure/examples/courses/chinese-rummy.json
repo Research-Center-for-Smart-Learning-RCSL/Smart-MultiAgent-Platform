@@ -1,0 +1,129 @@
+{
+  "course_key": "chinese-rummy",
+  "title": "Chinese Rummy: a cooperative tile game on character structure",
+  "source": "SMAP research concept note, docs/assessments/chinese-rummy-task-concept.md",
+  "activity_types": [
+    {
+      "key": "chinese-rummy-components",
+      "name": "拆字蓋樓（部件層級）",
+      "validator_kind": "in_process",
+      "validator_config": {
+        "validator_id": "game_turn"
+      },
+      "retention_days": null,
+      "expose_payload_to_agent": true,
+      "echo_includes_content": false,
+      "payload_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "turn",
+          "action",
+          "automatic",
+          "placed",
+          "sets_added",
+          "sets_removed"
+        ],
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "play",
+              "draw",
+              "pass"
+            ]
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "placed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sets_added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sets_removed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "game_config": {
+        "unit": "component",
+        "min_set_size": 2,
+        "max_dismantles": 2,
+        "turn_seconds": 90,
+        "rack_size": 8,
+        "pile_size": 6,
+        "lexicon": "components"
+      }
+    },
+    {
+      "key": "chinese-rummy-words",
+      "name": "字詞拉密（詞語層級）",
+      "validator_kind": "in_process",
+      "validator_config": {
+        "validator_id": "game_turn"
+      },
+      "retention_days": null,
+      "expose_payload_to_agent": true,
+      "echo_includes_content": false,
+      "payload_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "turn",
+          "action",
+          "automatic",
+          "placed",
+          "sets_added",
+          "sets_removed"
+        ],
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "play",
+              "draw",
+              "pass"
+            ]
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "placed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sets_added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sets_removed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "game_config": {
+        "unit": "character",
+        "min_set_size": 2,
+        "max_dismantles": 2,
+        "turn_seconds": 90,
+        "rack_size": 8,
+        "pile_size": 6,
+        "lexicon": "words"
+      }
+    }
+  ]
+}

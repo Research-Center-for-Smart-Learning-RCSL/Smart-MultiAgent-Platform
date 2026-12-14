@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,6 +61,19 @@ def _delegation_metadata(key: str, agent_id: uuid.UUID | None) -> dict[str, str]
     if agent_id is None:
         return {}
     return {key: str(agent_id), "via": _VIA_AGENT_TOOL}
+
+
+@dataclass(frozen=True, slots=True)
+class _RoundStart:
+    """What creating one round needs, gathered so the start can run inside a savepoint."""
+
+    chatroom_id: uuid.UUID
+    activity_type: ActivityType
+    started_by_user_id: uuid.UUID
+    started_by_agent_id: uuid.UUID | None
+    brief: str | None
+    actor_ip: str | None
+    request_id: uuid.UUID | None
 
 
 class ActivationService:
@@ -142,6 +156,34 @@ class ActivationService:
         # activation, an audit event, or a room broadcast.
         await self._policy.assert_type_allowed(activity_type)
 
+        round_args = _RoundStart(
+            chatroom_id=chatroom_id,
+            activity_type=activity_type,
+            started_by_user_id=started_by_user_id,
+            started_by_agent_id=started_by_agent_id,
+            brief=normalized_brief,
+            actor_ip=actor_ip,
+            request_id=request_id,
+        )
+        if activity_type.is_game:
+            # A game that cannot be dealt (no lexicon, too few people connected) must
+            # leave no activation behind. The route rolls the request back on the
+            # error, but a delegated start is a tool that reports the error to the
+            # model and lets the turn commit, so the attempt is undone here, at the
+            # one place every caller passes through.
+            async with self._db.begin_nested():
+                return await self._start_round(round_args)
+        return await self._start_round(round_args)
+
+    async def _start_round(self, args: _RoundStart) -> ActivityActivationStartResult:
+        chatroom_id = args.chatroom_id
+        activity_type = args.activity_type
+        activity_type_id = activity_type.id
+        started_by_user_id = args.started_by_user_id
+        started_by_agent_id = args.started_by_agent_id
+        normalized_brief = args.brief
+        actor_ip = args.actor_ip
+        request_id = args.request_id
         activation_id = await self._repo.create_active(
             chatroom_id=chatroom_id,
             activity_type_id=activity_type_id,

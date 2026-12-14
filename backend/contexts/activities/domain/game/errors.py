@@ -103,6 +103,12 @@ class GameRosterInvalid(ActivitiesError):
     code = "activities/game-roster-invalid"
 
 
+class GameSubmissionRefused(ActivitiesError):
+    """A game type takes no submissions: its turns are recorded by the game itself (409)."""
+
+    code = "activities/game-submission-refused"
+
+
 class LexiconUnavailable(ActivitiesError):
     """The word list a game type names cannot be loaded on this server (503)."""
 

@@ -40,6 +40,7 @@ from contexts.activities.domain.errors import (
     ActivityTypeViolatesPolicy,
     PlatformActivityTypeReadOnly,
 )
+from contexts.activities.domain.game import GameStatus
 from contexts.activities.domain.group_consent import is_individual_type
 from contexts.activities.domain.models import (
     TIME_LIMIT_MINUTES_RANGE,
@@ -71,8 +72,10 @@ from contexts.activities.domain.models import (
     ProposalStateRow,
     ProposalStatus,
     RecentActivityRow,
+    ResearchExportGame,
     ResearchExportSubmission,
     RoomActivityState,
+    RoomGameState,
     RoundDashboardAggregate,
     RoundSubject,
     RoundSubjectCount,
@@ -85,6 +88,7 @@ from contexts.activities.domain.models import (
     WatchlistEntry,
 )
 from contexts.activities.infrastructure.repositories.activation_repo import ActivationRepository
+from contexts.activities.infrastructure.repositories.game_repo import GameRepository
 from contexts.activities.infrastructure.repositories.optin_repo import (
     ProjectActivityTypeOptInRepository,
 )
@@ -589,15 +593,38 @@ class ActivitiesFacade:
             room_group = project_id is not None and await self._proposals.room_group_applies(
                 project_id=project_id, chatroom_id=chatroom_id
             )
+        game = None
+        if activity_type is not None and activity_type.is_game:
+            game = await self._room_game_state(chatroom_id)
         return RoomActivityState(
             room_group=room_group,
             activation=current,
             activity_type=activity_type,
+            game=game,
             open_proposals=tuple(p for p in proposals if p.status is ProposalStatus.OPEN),
             settled_proposals=tuple(p for p in proposals if p.status is not ProposalStatus.OPEN),
             submitted_groups=tuple(submitted),
             observed_at=observed_at,
             connected_progress=progress,
+        )
+
+    async def _room_game_state(self, chatroom_id: uuid.UUID) -> RoomGameState | None:
+        view = await self._games.peek(chatroom_id=chatroom_id)
+        if view is None:
+            return None
+        return RoomGameState(
+            status=view.status.value,
+            end_reason=view.end_reason.value if view.end_reason else None,
+            turn=view.turn,
+            to_move=view.seats[view.seat].subject_id if view.status is GameStatus.ACTIVE else None,
+            turn_deadline=view.turn_deadline,
+            pile_count=view.pile_count,
+            dismantles_used=view.dismantles_used,
+            max_dismantles=view.rules["max_dismantles"],
+            unit=view.rules["unit"],
+            min_set_size=view.rules["min_set_size"],
+            racks=tuple((s.subject_id, s.rack_count) for s in view.seats),
+            table=tuple(tuple(t.value for t in tiles) for tiles in view.table),
         )
 
     # -- Platform wake facts ([R15.28], [R30.46]) ---------------------------
@@ -1255,6 +1282,20 @@ class ActivitiesFacade:
     ) -> list[ResearchExportSubmission]:
         """Submissions for the research data export ([R33.10])."""
         return await self._aggregation.list_for_research_export(
+            chatroom_ids=chatroom_ids,
+            created_after=created_after,
+            created_before=created_before,
+        )
+
+    async def list_games_for_research_export(
+        self,
+        *,
+        chatroom_ids: Sequence[uuid.UUID],
+        created_after: dt.datetime | None = None,
+        created_before: dt.datetime | None = None,
+    ) -> list[ResearchExportGame]:
+        """Games for the research data export ([R30.54]): public facts only."""
+        return await GameRepository(self._db).list_for_research_export(
             chatroom_ids=chatroom_ids,
             created_after=created_after,
             created_before=created_before,

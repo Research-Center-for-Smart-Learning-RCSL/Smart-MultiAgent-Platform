@@ -7,11 +7,13 @@ Data is received as typed dicts from the worker task, which queries through
 the proper facades. This module never imports from another context's
 infrastructure layer.
 
-Bundle layout (manifest ``schema_version`` 4,
+Bundle layout (manifest ``schema_version`` 5,
 docs/tasks/2026-11-08-research-data-integrity/spec.md section 5, plus
-``alerts.csv`` from docs/tasks/2026-11-09-classroom-agent-collaboration and the
-round columns from docs/tasks/2026-11-10-crat-lab-trial-fixes):
+``alerts.csv`` from docs/tasks/2026-11-09-classroom-agent-collaboration, the
+round columns from docs/tasks/2026-11-10-crat-lab-trial-fixes and the game files from
+docs/tasks/2026-12-14-chinese-rummy-activity):
 ``submissions/<type_key>.csv`` per activity type, ``alerts.csv``, ``analyst_notices.csv``,
+``peer_reviews.csv``, ``game_summary.csv``, ``game_moves.csv``,
 ``observations.json``, ``transcripts.json`` and ``manifest.json``. People, groups, rooms and the
 workspace appear only as short codes, never as full ids.
 """
@@ -42,7 +44,7 @@ from shared_kernel.auth.clients import now
 from shared_kernel.storage import export_key, get_minio_client
 
 _EXPORT_PUT_TIMEOUT_SECONDS = 120
-SCHEMA_VERSION: Final = 4
+SCHEMA_VERSION: Final = 5
 # Excel reads a CSV as the system code page unless it starts with a BOM.
 _BOM: Final = "\ufeff"
 _LEADING_COLUMNS: Final = (
@@ -101,6 +103,14 @@ _MANIFEST_NOTES: Final = (
     "agent and the teacher agent's answer. status is answered once a decision exists, "
     "unanswered when none came within 15 minutes, and pending otherwise, as of exported_at. "
     "response_latency_s is seconds from raised_at.",
+    "game_summary.csv has one row per Chinese Rummy game and game_moves.csv one row per "
+    "committed turn. A subject_code joins a move to the transcript and the submission files. "
+    "result is won when every rack was emptied, in_progress while the game still runs and "
+    "not_won for every other end; end_reason names which. automatic is true for a turn the "
+    "clock took. added_sets and removed_sets show the faces of the sets placed on or taken "
+    "from the shared table (a component set joined by +, a word as its characters, sets "
+    "separated by /); a draw carries none, and no tile that stayed in a rack appears in "
+    "either file. duration_s and finished_at are empty while the game runs.",
     "peer_reviews.csv lists every reply a student agent wrote that was held for the teacher "
     "agent's review. draft is what the student agent wrote; revised_text is what was posted "
     "instead when status is modified. status reads expired for a review left pending past its "
@@ -135,6 +145,47 @@ _NOTICE_COLUMNS: Final = (
     "reason",
     "responded_at",
     "response_latency_s",
+)
+_GAME_SUMMARY_COLUMNS: Final = (
+    "room_code",
+    "round_code",
+    "activity_type_key",
+    "roster_size",
+    "result",
+    "end_reason",
+    "turns",
+    "plays",
+    "draws",
+    "passes",
+    "automatic_turns",
+    "tiles_placed",
+    "dismantles_used",
+    "started_at",
+    "finished_at",
+    "duration_s",
+    "unit",
+    "min_set_size",
+    "turn_seconds",
+    "lexicon_version",
+    "config_json",
+)
+_GAME_MOVE_COLUMNS: Final = (
+    "room_code",
+    "round_code",
+    "n",
+    "turn",
+    "subject_code",
+    "subject_kind",
+    "seat",
+    "action",
+    "automatic",
+    "tiles_placed",
+    "sets_added",
+    "sets_removed",
+    "added_sets",
+    "removed_sets",
+    "created_at",
+    "seconds_since_start",
 )
 _UNKNOWN_VERSION: Final = "unknown"
 _ALERT_COLUMNS: Final = (
@@ -232,6 +283,36 @@ class PeerReviewRow:
 
 
 @dataclass(frozen=True, slots=True)
+class GameMoveRow:
+    n: int
+    seat: int
+    turn: int
+    kind: str
+    automatic: bool
+    placed: int
+    added: tuple[tuple[str, ...], ...]
+    removed: tuple[tuple[str, ...], ...]
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class GameRow:
+    chatroom_id: uuid.UUID
+    activation_id: uuid.UUID
+    activity_type_key: str
+    status: str
+    end_reason: str | None
+    turns: int
+    dismantles_used: int
+    config: dict[str, Any]
+    lexicon_version: str
+    created_at: datetime
+    finished_at: datetime | None
+    seats: tuple[tuple[uuid.UUID, bool], ...]
+    moves: tuple[GameMoveRow, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class MessageRow:
     chatroom_id: uuid.UUID
     sender_type: str
@@ -259,6 +340,7 @@ class ResearchExportBuilder:
         alerts: list[AlertRow] | None = None,
         notices: list[NoticeRow] | None = None,
         peer_reviews: list[PeerReviewRow] | None = None,
+        games: list[GameRow] | None = None,
     ) -> tuple[str, str]:
         files = self.build_files(
             workspace_id=workspace_id,
@@ -272,6 +354,7 @@ class ResearchExportBuilder:
             alerts=alerts,
             notices=notices,
             peer_reviews=peer_reviews,
+            games=games,
         )
         zip_bytes = self._package_zip(files)
 
@@ -328,11 +411,13 @@ class ResearchExportBuilder:
         alerts: list[AlertRow] | None = None,
         notices: list[NoticeRow] | None = None,
         peer_reviews: list[PeerReviewRow] | None = None,
+        games: list[GameRow] | None = None,
     ) -> dict[str, str]:
         """Every file of the bundle by its path inside the ZIP."""
         alert_rows = alerts or []
         notice_rows = notices or []
         review_rows = peer_reviews or []
+        game_rows = games or []
         rooms = _room_codes(
             [r.chatroom_id for r in submissions]
             + [o.chatroom_id for o in observations]
@@ -340,6 +425,7 @@ class ResearchExportBuilder:
             + [a.chatroom_id for a in alert_rows]
             + [n.chatroom_id for n in notice_rows]
             + [r.chatroom_id for r in review_rows]
+            + [g.chatroom_id for g in game_rows]
         )
         csvs = self._build_submission_csvs(submissions, rooms)
         return {
@@ -347,6 +433,8 @@ class ResearchExportBuilder:
             "alerts.csv": self._build_alerts_csv(alert_rows, agent_key_map, rooms),
             "analyst_notices.csv": self._build_notices_csv(notice_rows, agent_key_map, rooms),
             "peer_reviews.csv": self._build_peer_reviews_csv(review_rows, agent_key_map, rooms),
+            "game_summary.csv": self._build_game_summary_csv(game_rows, rooms),
+            "game_moves.csv": self._build_game_moves_csv(game_rows, rooms),
             "observations.json": self._build_observations_json(observations, agent_key_map, rooms),
             "transcripts.json": self._build_transcripts_json(messages, agent_key_map, rooms),
             "manifest.json": self._build_manifest(
@@ -359,6 +447,7 @@ class ResearchExportBuilder:
                 alert_count=len(alert_rows),
                 notice_count=len(notice_rows),
                 peer_review_count=len(review_rows),
+                game_count=len(game_rows),
                 submission_files=[{"type_key": key, "file": path} for path, (key, _) in csvs.items()],
             ),
         }
@@ -415,6 +504,71 @@ class ResearchExportBuilder:
                     _seconds_between(row.created_at, row.responded_at),
                 ]
             )
+        return buf.getvalue()
+
+    def _build_game_summary_csv(self, rows: list[GameRow], rooms: dict[uuid.UUID, str]) -> str:
+        buf = io.StringIO()
+        buf.write(_BOM)
+        writer = csv.writer(buf)
+        writer.writerow(_GAME_SUMMARY_COLUMNS)
+        for game in sorted(rows, key=lambda g: (g.created_at, str(g.activation_id))):
+            kinds = [m.kind for m in game.moves]
+            writer.writerow(
+                [
+                    rooms[game.chatroom_id],
+                    round_code(game.activation_id),
+                    _cell(game.activity_type_key),
+                    len(game.seats),
+                    _game_result(game),
+                    game.end_reason,
+                    game.turns,
+                    kinds.count("play"),
+                    kinds.count("draw"),
+                    kinds.count("pass"),
+                    sum(1 for m in game.moves if m.automatic),
+                    sum(m.placed for m in game.moves),
+                    game.dismantles_used,
+                    _iso(game.created_at),
+                    _iso(game.finished_at),
+                    _seconds_between(game.created_at, game.finished_at),
+                    _cell(game.config.get("unit")),
+                    game.config.get("min_set_size"),
+                    game.config.get("turn_seconds"),
+                    _cell(game.lexicon_version),
+                    _json(game.config),
+                ]
+            )
+        return buf.getvalue()
+
+    def _build_game_moves_csv(self, rows: list[GameRow], rooms: dict[uuid.UUID, str]) -> str:
+        buf = io.StringIO()
+        buf.write(_BOM)
+        writer = csv.writer(buf)
+        writer.writerow(_GAME_MOVE_COLUMNS)
+        for game in sorted(rows, key=lambda g: (g.created_at, str(g.activation_id))):
+            joiner = "+" if game.config.get("unit") == "component" else ""
+            for move in game.moves:
+                seat = game.seats[move.seat] if 0 <= move.seat < len(game.seats) else None
+                writer.writerow(
+                    [
+                        rooms[game.chatroom_id],
+                        round_code(game.activation_id),
+                        move.n,
+                        move.turn,
+                        subject_code(seat[0]) if seat else "unknown",
+                        ("guest" if seat[1] else "user") if seat else "unknown",
+                        move.seat,
+                        move.kind,
+                        move.automatic,
+                        move.placed,
+                        len(move.added),
+                        len(move.removed),
+                        _cell(_faces(move.added, joiner)),
+                        _cell(_faces(move.removed, joiner)),
+                        _iso(move.created_at),
+                        _seconds_between(game.created_at, move.created_at),
+                    ]
+                )
         return buf.getvalue()
 
     def _build_peer_reviews_csv(
@@ -567,6 +721,7 @@ class ResearchExportBuilder:
         alert_count: int = 0,
         notice_count: int = 0,
         peer_review_count: int = 0,
+        game_count: int = 0,
     ) -> str:
         manifest = {
             "schema_version": SCHEMA_VERSION,
@@ -581,6 +736,7 @@ class ResearchExportBuilder:
             "alert_count": alert_count,
             "notice_count": notice_count,
             "peer_review_count": peer_review_count,
+            "game_count": game_count,
             "submission_files": submission_files,
             "notes": list(_MANIFEST_NOTES),
             "exported_at": now().isoformat(),
@@ -609,6 +765,16 @@ def _judge_cells(row: SubmissionRow) -> list[Any]:
         *(_score(scores.get(name)) for name in _SCORE_COLUMNS),
         _cell(scores.get("model")),
     ]
+
+
+def _game_result(game: GameRow) -> str:
+    if game.status == "active":
+        return "in_progress"
+    return "won" if game.end_reason == "all_racks_empty" else "not_won"
+
+
+def _faces(sets: tuple[tuple[str, ...], ...], joiner: str) -> str:
+    return " / ".join(joiner.join(s) for s in sets)
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -694,6 +860,8 @@ def _cell(value: Any) -> Any:
 __all__ = [
     "SCHEMA_VERSION",
     "AlertRow",
+    "GameMoveRow",
+    "GameRow",
     "MessageRow",
     "NoticeRow",
     "ObservationRow",

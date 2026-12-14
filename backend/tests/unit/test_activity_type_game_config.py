@@ -15,8 +15,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.plugins.activity_validators import register_first_party_validators
 from contexts.activities.application.type_service import ActivityTypeService
+from contexts.activities.domain.creativity_judge import JUDGE_DIMENSIONS
 from contexts.activities.domain.errors import ActivityTypeActive
+from contexts.activities.domain.game import GAME_TURN_PAYLOAD_SCHEMA, GAME_TURN_VALIDATOR_ID
 from contexts.activities.domain.game.errors import GameConfigInvalid
 from contexts.activities.domain.models import (
     ActivationStatus,
@@ -27,7 +30,8 @@ from contexts.activities.domain.models import (
 )
 
 _NOW = dt.datetime(2026, 12, 14, tzinfo=dt.UTC)
-_SCHEMA = {"type": "object", "properties": {"turn": {"type": "integer"}}}
+_SCHEMA = GAME_TURN_PAYLOAD_SCHEMA
+_VALIDATOR = {"validator_id": GAME_TURN_VALIDATOR_ID}
 _AUDIT = "contexts.activities.application.type_service.audit.emit"
 _CONFIG: dict[str, Any] = {"unit": "component", "min_set_size": 3, "turn_seconds": 90, "lexicon": "parts"}
 _STORED: dict[str, Any] = {
@@ -41,6 +45,12 @@ _STORED: dict[str, Any] = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _validators() -> None:
+    """Another test clears the process-wide registry, so register for every test."""
+    register_first_party_validators()
+
+
 def _make_type(**over: Any) -> ActivityType:
     base: dict[str, Any] = {
         "id": uuid.uuid4(),
@@ -48,8 +58,8 @@ def _make_type(**over: Any) -> ActivityType:
         "key": "chinese-rummy",
         "name": "Chinese Rummy",
         "payload_schema": _SCHEMA,
-        "validator_kind": ValidatorKind.WEBHOOK,
-        "validator_config": {"url": "https://example.test/score"},
+        "validator_kind": ValidatorKind.IN_PROCESS,
+        "validator_config": _VALIDATOR,
         "retention_days": None,
         "version": 1,
         "created_at": _NOW,
@@ -90,14 +100,16 @@ async def _register(svc: Any, game_config: dict[str, Any] | None, **over: Any) -
             project_id=uuid.uuid4(),
             key="chinese-rummy",
             name="Chinese Rummy",
-            payload_schema=_SCHEMA,
-            validator_kind=ValidatorKind.WEBHOOK,
-            validator_config={"url": "https://example.test/score"},
-            retention_days=None,
-            game_config=game_config,
             actor_user_id=uuid.uuid4(),
             actor_ip=None,
-            **over,
+            **{
+                "payload_schema": _SCHEMA,
+                "validator_kind": ValidatorKind.IN_PROCESS,
+                "validator_config": _VALIDATOR,
+                "retention_days": None,
+                "game_config": game_config,
+                **over,
+            },
         )
 
 
@@ -143,6 +155,73 @@ class TestRegistration:
         with pytest.raises(GameConfigInvalid, match="group_config"):
             await _register(svc, _CONFIG, group_config={"consent": {"numerator": 1, "denominator": 2}})
         svc._repo.create.assert_not_awaited()
+
+
+class TestGameTypeShape:
+    """A game type's turns are recorded server-side, so its schema and validator are fixed."""
+
+    async def test_another_validator_is_refused(self) -> None:
+        svc = _wire(_make_type())
+        with pytest.raises(GameConfigInvalid, match=GAME_TURN_VALIDATOR_ID):
+            await _register(svc, _CONFIG, validator_config={"validator_id": "filled_count", "min_filled": 1})
+        svc._repo.create.assert_not_awaited()
+
+    async def test_a_webhook_validator_is_refused(self) -> None:
+        svc = _wire(_make_type())
+        with pytest.raises(GameConfigInvalid, match=GAME_TURN_VALIDATOR_ID):
+            await _register(
+                svc,
+                _CONFIG,
+                validator_kind=ValidatorKind.WEBHOOK,
+                validator_config={"url": "https://example.test/score"},
+            )
+        svc._repo.create.assert_not_awaited()
+
+    async def test_another_payload_schema_is_refused(self) -> None:
+        svc = _wire(_make_type())
+        with pytest.raises(GameConfigInvalid, match="payload schema"):
+            await _register(svc, _CONFIG, payload_schema={"type": "object", "properties": {}})
+        svc._repo.create.assert_not_awaited()
+
+    async def test_creativity_scoring_is_refused(self) -> None:
+        svc = _wire(_make_type())
+        scoring = {"judge_agent_id": str(uuid.uuid4()), "rubric": dict.fromkeys(JUDGE_DIMENSIONS, "text")}
+        with pytest.raises(GameConfigInvalid, match="creativity"):
+            await _register(svc, _CONFIG, creativity_scoring=scoring)
+        svc._repo.create.assert_not_awaited()
+
+    async def test_a_worksheet_type_keeps_any_validator(self) -> None:
+        svc = _wire(_make_type())
+        await _register(
+            svc,
+            None,
+            payload_schema={"type": "object", "properties": {}},
+            validator_kind=ValidatorKind.WEBHOOK,
+            validator_config={"url": "https://example.test/score"},
+        )
+        svc._repo.create.assert_awaited_once()
+
+    async def test_an_edit_cannot_swap_the_validator_under_a_game(self) -> None:
+        existing = _make_type(game_config=_STORED)
+        svc = _wire(existing)
+        with pytest.raises(GameConfigInvalid, match=GAME_TURN_VALIDATOR_ID):
+            await _update(
+                svc,
+                existing,
+                validator_kind=ValidatorKind.WEBHOOK,
+                validator_config={"url": "https://example.test/score"},
+            )
+        svc._repo.update.assert_not_awaited()
+
+    async def test_an_edit_cannot_turn_a_worksheet_into_a_game_without_the_shape(self) -> None:
+        existing = _make_type(
+            payload_schema={"type": "object", "properties": {}},
+            validator_config={"validator_id": "filled_count", "min_filled": 0},
+        )
+        svc = _wire(existing)
+        with pytest.raises(GameConfigInvalid):
+            await _update(svc, existing, game_config=_CONFIG)
+        svc._repo.update.assert_not_awaited()
 
 
 class TestEdit:

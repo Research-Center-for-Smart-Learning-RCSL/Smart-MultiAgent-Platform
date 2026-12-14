@@ -30,7 +30,7 @@ from contexts.activities.domain.errors import (
     PlatformActivityTypeReadOnly,
     ValidatorConfigInvalid,
 )
-from contexts.activities.domain.game import parse_game_config
+from contexts.activities.domain.game import assert_game_type_shape, parse_game_config
 from contexts.activities.domain.game.errors import GameConfigInvalid
 from contexts.activities.domain.group_consent import validate_group_config
 from contexts.activities.domain.models import ActivityType, ActivityTypeScope, Keep, ValidatorKind
@@ -139,6 +139,13 @@ class ActivityTypeService:
         _assert_group_config(group_config)
         creativity_scoring = _normalize_creativity_scoring(creativity_scoring, scope=scope)
         game_config = _normalize_game_config(game_config, group_config=group_config)
+        assert_game_type_shape(
+            game_config,
+            payload_schema=payload_schema,
+            validator_kind=validator_kind,
+            validator_config=validator_config,
+            creativity_scoring=creativity_scoring,
+        )
         # [R30.30] first gate: reject a violating type at authoring time so the
         # activation-time gate seldom has to fire in front of a class.
         await self._policy.assert_allows(
@@ -279,6 +286,13 @@ class ActivityTypeService:
             validate_schema_wellformed(payload_schema)
             self._validate_validator_config(validator_kind, validator_config, payload_schema=payload_schema)
             _assert_group_config(group_config)
+            assert_game_type_shape(
+                game,
+                payload_schema=payload_schema,
+                validator_kind=validator_kind,
+                validator_config=validator_config,
+                creativity_scoring=scoring,
+            )
             if await self._activation_repo.list_active_for_type(type_id):
                 raise ActivityTypeActive(str(type_id))
 

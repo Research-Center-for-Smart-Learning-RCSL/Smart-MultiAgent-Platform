@@ -211,6 +211,11 @@ _MAP: ErrorMap = {
         409,
         "The connected participants cannot form a game",
     ),
+    game_errors.GameSubmissionRefused: (
+        "activities/game-submission-refused",
+        409,
+        "Moves in this activity are made on the game board",
+    ),
     game_errors.LexiconUnavailable: (
         "activities/lexicon-unavailable",
         503,

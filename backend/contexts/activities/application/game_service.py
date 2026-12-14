@@ -11,6 +11,10 @@ and the room. Three things it owns that the engine cannot:
   time, so the result does not depend on who asked or when. No sweeper exists.
 * Locking. Writes take the activation row and then the game row, the order
   submissions and proposals already use, so a move cannot race the end of a round.
+  A read that has to resolve time takes the same two locks in the same order,
+  because resolving a turn also writes a submission, which takes a session lock;
+  ending a round locks the sessions before the game, and a game-first reader would
+  close that cycle.
 
 Caller owns commit. A read can write (it persists expired turns), so a route that
 reads a game must commit too.
@@ -32,12 +36,14 @@ from contexts.activities.application.game_lexicons import SHARED_LEXICONS, Lexic
 from contexts.activities.application.game_view import GameRead, GameView, build_view
 from contexts.activities.application.platform_events import PlatformActivityEvents
 from contexts.activities.application.session_service import ActivitySessionService
+from contexts.activities.application.submission_service import SubmissionService
 from contexts.activities.domain.game import (
     MAX_SEATS,
     MIN_SEATS,
     EndReason,
     GameState,
     Move,
+    build_turn_payload,
     draw,
     expire_turns,
     finish,
@@ -54,6 +60,7 @@ from contexts.activities.domain.game.errors import (
 from contexts.activities.domain.models import ActivationStatus, ActivityActivation, ActivityType
 from contexts.activities.infrastructure.repositories.activation_repo import ActivationRepository
 from contexts.activities.infrastructure.repositories.game_repo import GameRepository, StoredGame
+from contexts.activities.infrastructure.repositories.type_repo import ActivityTypeRepository
 from shared_kernel import audit
 from shared_kernel.auth.clients import now
 
@@ -70,6 +77,8 @@ class GameService:
         self._repo = GameRepository(db)
         self._activations = ActivationRepository(db)
         self._sessions = ActivitySessionService(db)
+        self._types = ActivityTypeRepository(db)
+        self._submissions = SubmissionService(db, activation_repo=self._activations)
         self._lexicons = lexicons or SHARED_LEXICONS
         self._roster_source = roster_source or PlatformActivityEvents(db).connected_participants
 
@@ -128,6 +137,19 @@ class GameService:
     async def view(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameView:
         return (await self.read(chatroom_id=chatroom_id, viewer_subject_id=viewer_subject_id)).view
 
+    async def peek(self, *, chatroom_id: uuid.UUID) -> GameView | None:
+        """The public view as stored, with no lock and no write; ``None`` if no game.
+
+        For a reader that must not change the game, such as the agent prompt: a turn
+        whose clock has run out still shows as the current turn until the next
+        participant read resolves it.
+        """
+        activation = (await self._activations.current_for_rooms([chatroom_id])).get(chatroom_id)
+        if activation is None:
+            return None
+        stored = await self._repo.get_by_activation(activation.id)
+        return build_view(stored, None) if stored is not None else None
+
     async def read(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameRead:
         """The game as ``viewer_subject_id`` may see it, resolving any time that has passed."""
         activation = (await self._activations.current_for_rooms([chatroom_id])).get(chatroom_id)
@@ -138,6 +160,7 @@ class GameService:
             raise GameNotFound(str(chatroom_id))
         changed = False
         if stored.state.active and self._clock_has_run(stored.state, activation, now()):
+            activation = await self._lock_activation(activation)
             stored = await self._repo.get_by_activation(activation.id, lock=True) or stored
             before = stored.state.version
             stored = await self._resolve_clock(stored, activation)
@@ -157,14 +180,14 @@ class GameService:
         lexicon = await self._lexicons.get(str(stored.config["lexicon"]))
         state, moves = self._advance_clock(stored.state, activation, now())
         outcome = play(state, lexicon, seat=seat, base_version=base_version, table=table, now=now())
-        return await self._commit_turn(stored, outcome.state, (*moves, outcome.move), subject_id)
+        return await self._commit_turn(stored, outcome.state, (*moves, outcome.move), subject_id, activation)
 
     async def draw(self, *, chatroom_id: uuid.UUID, subject_id: uuid.UUID, base_version: int) -> GameView:
         activation, stored = await self._lock_current(chatroom_id)
         seat = self._seat_of(stored, subject_id)
         state, moves = self._advance_clock(stored.state, activation, now())
         outcome = draw(state, seat=seat, base_version=base_version, now=now())
-        return await self._commit_turn(stored, outcome.state, (*moves, outcome.move), subject_id)
+        return await self._commit_turn(stored, outcome.state, (*moves, outcome.move), subject_id, activation)
 
     async def _roster(self, chatroom_id: uuid.UUID) -> list[uuid.UUID]:
         connected = await self._roster_source(chatroom_id)
@@ -185,6 +208,18 @@ class GameService:
         if stored is None:
             raise GameNotFound(str(chatroom_id))
         return activation, stored
+
+    async def _lock_activation(self, seen: ActivityActivation) -> ActivityActivation:
+        """The activation under its row lock, or as it stands now if it has ended.
+
+        ``seen`` was read without a lock, so it can be stale by the time the lock is
+        free: a round that ended in between yields no row here and is re-read.
+        """
+        locked = await self._activations.get_active_for_update(seen.chatroom_id)
+        if locked is not None:
+            return locked
+        current = (await self._activations.current_for_rooms([seen.chatroom_id])).get(seen.chatroom_id)
+        return current or seen
 
     @staticmethod
     def _seat_of(stored: StoredGame, subject_id: uuid.UUID) -> int:
@@ -228,12 +263,45 @@ class GameService:
         state, moves = self._advance_clock(stored.state, activation, now())
         if state is stored.state:
             return stored
-        return await self._persist(stored, state, moves)
+        saved = await self._persist(stored, state, moves)
+        await self._record_turns(activation, saved, moves)
+        return saved
 
     async def _commit_turn(
-        self, stored: StoredGame, state: GameState, moves: Sequence[Move], viewer: uuid.UUID
+        self,
+        stored: StoredGame,
+        state: GameState,
+        moves: Sequence[Move],
+        viewer: uuid.UUID,
+        activation: ActivityActivation,
     ) -> GameView:
-        return build_view(await self._persist(stored, state, moves), viewer)
+        saved = await self._persist(stored, state, moves)
+        await self._record_turns(activation, saved, moves)
+        return build_view(saved, viewer)
+
+    async def _record_turns(
+        self, activation: ActivityActivation, stored: StoredGame, moves: Sequence[Move]
+    ) -> None:
+        """One submission per committed turn, in the session of the seat that took it.
+
+        An automatic turn belongs to the seat whose clock ran out, not to whoever
+        happened to trigger the lazy resolution.
+        """
+        if not moves:
+            return
+        activity_type = await self._types.get(activation.activity_type_id)
+        if activity_type is None:
+            return
+        for move in moves:
+            seat = stored.seats[move.seat]
+            await self._submissions.record_game_turn(
+                activity_type=activity_type,
+                session_id=seat.session_id,
+                chatroom_id=activation.chatroom_id,
+                producer_user_id=seat.subject_id,
+                producer_is_guest=seat.is_guest,
+                payload=dict(build_turn_payload(move)),
+            )
 
     async def _persist(self, stored: StoredGame, state: GameState, moves: Sequence[Move]) -> StoredGame:
         await self._repo.save(stored, state)

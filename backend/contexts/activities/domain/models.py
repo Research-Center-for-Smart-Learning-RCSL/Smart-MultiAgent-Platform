@@ -823,6 +823,51 @@ class ResearchExportSubmission:
 
 
 @dataclass(frozen=True, slots=True)
+class ResearchExportGameMove:
+    """One committed turn of a game as the research export records it ([R30.54]).
+
+    ``added`` and ``removed`` are the face values of sets that were on the table, so
+    they are public by construction. A draw carries none, and no field names a tile
+    that stayed in a rack.
+    """
+
+    n: int
+    seat: int
+    turn: int
+    kind: str
+    automatic: bool
+    placed: int
+    added: tuple[tuple[str, ...], ...]
+    removed: tuple[tuple[str, ...], ...]
+    created_at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchExportGame:
+    """One finished or running game for the research export ([R30.54]).
+
+    The seats are the people the game was dealt to, in seat order. Racks, the pile and
+    the seed never leave the repository.
+    """
+
+    chatroom_id: uuid.UUID
+    activation_id: uuid.UUID
+    activity_type_key: str
+    status: str
+    end_reason: str | None
+    turns: int
+    dismantles_used: int
+    config: dict[str, Any]
+    lexicon_version: str
+    created_at: dt.datetime
+    finished_at: dt.datetime | None
+    #: ``(subject id, is_guest)`` per seat. A guest's id is its session id, the same
+    #: one its messages carry, so one code joins the game to the transcript.
+    seats: tuple[tuple[uuid.UUID, bool], ...]
+    moves: tuple[ResearchExportGameMove, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ProposalStateRow:
     """One group proposal of a round as agents may see it ([R30.42] amended, [R30.44]).
 
@@ -850,6 +895,31 @@ class GroupSubmissionState:
 
 
 @dataclass(frozen=True, slots=True)
+class RoomGameState:
+    """What a room's agents are told about a running game ([R30.55]).
+
+    Counts and the table only. A rack is a number, the pile is a number, and the only
+    faces here are those of sets already placed on the shared table, so nothing built
+    from this type can carry a tile that is still hidden.
+    """
+
+    status: str
+    end_reason: str | None
+    turn: int
+    #: The subject id of the seat to move; ``None`` once the game has finished.
+    to_move: uuid.UUID | None
+    turn_deadline: dt.datetime
+    pile_count: int
+    dismantles_used: int
+    max_dismantles: int | None
+    unit: str
+    min_set_size: int
+    #: ``(subject id, tiles held)`` in seat order.
+    racks: tuple[tuple[uuid.UUID, int], ...]
+    table: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RoomActivityState:
     """What a room's agents are told about its activity ([R30.44]).
 
@@ -871,6 +941,8 @@ class RoomActivityState:
     connected_progress: ConnectedProgress | None = None
     #: The room's group work runs as one room group ([R30.49]).
     room_group: bool = False
+    #: The running game of a game type; ``None`` for every other activity.
+    game: RoomGameState | None = None
 
 
 #: [R30.46] bounds, mirrored by the 0106 CHECKs.
