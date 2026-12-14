@@ -7,13 +7,13 @@
       'chatroom--mobile': isMobile,
       'chatroom--tablet': isTablet,
       'chatroom--compact': isCompactDesktop,
-      'chatroom--canvas-open': canvasSplit.isOpen.value && !canvasSplit.isFullscreen.value,
+      'chatroom--canvas-open': sidePaneOpen && !canvasSplit.isFullscreen.value,
       'chatroom--canvas-fullscreen': canvasSplit.isFullscreen.value,
     }"
     :style="[
       isMobile ? { '--kb-inset': `${keyboardInset}px` } : {},
       isDesktop ? { '--chatroom-rail-w': `${railWidth}px` } : {},
-      canvasSplit.isOpen.value ? { '--canvas-w': canvasSplit.canvasWidthPercent.value } : {},
+      sidePaneOpen ? { '--canvas-w': sidePaneWidth } : {},
     ]"
   >
     <ChatroomHeader
@@ -346,6 +346,7 @@
             :drafts-readable="draftsReadable"
             @draft="(key, payload) => drafts.reportActivity(key, payload)"
             @draft-clear="(key) => drafts.clearActivity(key)"
+            @open-board="openGameBoard"
           />
         </template>
       </STabs>
@@ -380,6 +381,42 @@
       class="chatroom__canvas-handle"
       @mousedown="canvasSplit.startDrag($event)"
     />
+
+    <!-- Game board: the canvas's slot, so the two share the grid rules below. Only
+         one can be open ([R30.50]); below lg it is a drawer instead. -->
+    <GameBoard
+      v-if="gameInPane"
+      class="chatroom__canvas"
+      :chatroom-id="chatroomId"
+      :activation-id="activeActivationId"
+      :participant-names="seatNames"
+      @close="gameSplit.close()"
+    />
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
+    <div
+      v-if="gameInPane"
+      role="separator"
+      tabindex="0"
+      :aria-label="t('activities.game.board')"
+      class="chatroom__canvas-handle"
+      @mousedown="gameSplit.startDrag($event)"
+    />
+    <SDrawer
+      v-if="!isDesktop"
+      :open="gameSplit.isOpen.value"
+      side="right"
+      size="lg"
+      :title="t('activities.game.board')"
+      @close="gameSplit.close()"
+    >
+      <GameBoard
+        v-if="gameSplit.isOpen.value"
+        :chatroom-id="chatroomId"
+        :activation-id="activeActivationId"
+        :participant-names="seatNames"
+        :show-header="false"
+      />
+    </SDrawer>
 
     <!-- Agents drawer: mobile only (tablet keeps the agents rail). -->
     <SDrawer
@@ -436,6 +473,7 @@
             :drafts-readable="draftsReadable"
             @draft="(key, payload) => drafts.reportActivity(key, payload)"
             @draft-clear="(key) => drafts.clearActivity(key)"
+            @open-board="openGameBoard"
           />
         </template>
       </STabs>
@@ -476,7 +514,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useI18n } from 'vue-i18n'
 
-import { useToast, useBreakpoint, useVisualViewport, useConfirmDialog, useFocusTrap, useResizablePanel, BP } from '@shared/composables'
+import { useToast, useBreakpoint, useVisualViewport, useConfirmDialog, useFocusTrap, useResizablePanel, useSplitPane, BP } from '@shared/composables'
 import {
   SAlert,
   SButton,
@@ -494,7 +532,7 @@ import { useSessionStore } from '@shared/stores/session'
 import { useOrchestrationStore } from '@shared/stores/orchestration'
 import type { ApprovalWithVotes } from '@shared/types/workflow'
 import { ApprovalCard } from '@slices/workflow'
-import { ActivityPanel, getActiveActivation, useActivitiesStore } from '@slices/activities'
+import { ActivityPanel, GameBoard, getActiveActivation, readGameRules, useActivitiesStore } from '@slices/activities'
 import { useCanvasSplitPane } from '@slices/canvas'
 
 const LazyCanvasPanel = defineAsyncComponent(() =>
@@ -610,6 +648,19 @@ store.setActive(chatroomId)
 // Canvas split-pane state. Lazy-loaded: the Excalidraw chunk is fetched only
 // when the user opens the canvas (AC-8).
 const canvasSplit = useCanvasSplitPane(() => chatroomId, chatroomRef)
+
+// The game board shares the canvas's place beside the feed. Only its width is
+// remembered: a round may be over by the next visit, so "open" is never restored.
+const gameSplit = useSplitPane(() => chatroomId, chatroomRef, {
+  storagePrefix: 'smap:game:',
+  persistOpen: false,
+  defaultFraction: 0.5,
+})
+const gameInPane = computed(() => gameSplit.isOpen.value && isDesktop.value)
+const sidePaneOpen = computed(() => canvasSplit.isOpen.value || gameInPane.value)
+const sidePaneWidth = computed(() =>
+  gameInPane.value ? gameSplit.widthPercent.value : canvasSplit.canvasWidthPercent.value,
+)
 
 const listRef = useTemplateRef<HTMLElement>('listRef')
 
@@ -1481,10 +1532,40 @@ watch(isDesktop, (desktop) => {
 
 // At compact breakpoints the canvas hides the right rail, so close the people
 // surface when the canvas opens to avoid an invisible-but-active panel.
-watch(() => canvasSplit.isOpen.value, (open) => {
+watch(sidePaneOpen, (open) => {
   if (open && isCompactDesktop.value && peopleDrawerOpen.value) {
     surfaces.close('people')
   }
+})
+
+// ---- game board ([R30.50]) ----------------------------------------------------
+// The board is keyed by the activation, not by what is known of its type: a room that
+// joined late may not have the type yet, and the panel fetches it on its own.
+const activeActivationId = computed(() => activitiesStore.getActivation(chatroomId)?.id ?? null)
+
+// Seats name participants by id; a seat may be a person or an agent.
+const seatNames = computed<Record<string, string>>(() => ({ ...agentNames.value, ...userNames.value }))
+
+function openGameBoard(): void {
+  canvasSplit.close()
+  surfaces.close('people')
+  gameSplit.open()
+}
+
+// One side surface at a time.
+watch(() => canvasSplit.isOpen.value, (open) => {
+  if (open) gameSplit.close()
+})
+
+// The board belongs to the round: when it ends, or the room moves on to a type that
+// is known not to be a game, there is nothing left for it to show.
+const gameRoundOver = computed(() => {
+  const activation = activitiesStore.getActivation(chatroomId)
+  if (!activation) return true
+  return activation.activityType != null && readGameRules(activation.activityType) === null
+})
+watch(gameRoundOver, (over) => {
+  if (over) gameSplit.close()
 })
 
 // Which surface the scrim is currently backing, and how far it reaches. Search
