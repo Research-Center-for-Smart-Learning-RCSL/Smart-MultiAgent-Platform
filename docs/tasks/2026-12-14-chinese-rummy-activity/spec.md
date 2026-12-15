@@ -570,6 +570,12 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   stalled in every one of 240 games, with a median of 10 to 38 tiles left. This says only that the deal and
   the engine work at production size and that clearing the table needs the rearranging and the
   discussion the study is after; it is not a measure of winnability (FU-9).
+- D-18: The first CI run of the branch failed on things the work reached through the branch rather
+  than through this feature, and they were fixed on it: the traceability index lacked the new
+  requirements, a CRAT test helper had a wrong return type and format, `openapi.json` had gained a
+  byte order mark that the CI exporter does not write, dnspython in the lock had a published fix
+  (2.9.2), and four orjson advisories with no fix were handled by moving the log writer to the
+  standard json module and ignoring them with reasons (FU-16).
 
 ## 16. Follow-ups
 
@@ -578,7 +584,8 @@ Appended by /build. Empty means the implementation matches this spec exactly.
 - FU-3: the extensible set levels (shared-component groups and word chains).
 - FU-4: drag and drop on the board.
 - FU-5: roster changes after start.
-- FU-6: `docs/traceability.csv` has no row for R30.49.
+- FU-6: `docs/traceability.csv` had no row for R30.49. Done: the index was regenerated for R30.49 to R30.55
+  when CI's repo gate failed on it.
 - FU-7: stale counts and versions in `backend/CLAUDE.md` and `frontend/CLAUDE.md`.
 - FU-8: a game view on the teacher dashboard.
 - FU-9: a solver that decides whether a deal is winnable by a team, and a measure of how many
@@ -610,3 +617,7 @@ Appended by /build. Empty means the implementation matches this spec exactly.
 - FU-15: `test_activity_type_revisions_db.py` depends on the order in which validators register, so
   it fails in some orderings of a full database-tier run; it predates this task and CI's single
   process run hides it.
+- FU-16: four orjson advisories (PYSEC-2026-4403 to 4406) have no fixed release, including 3.13.0, and
+  are ignored in both dependency-audit steps with the reasoning in `ci.yml`. Remove the ignores when
+  orjson ships a fix. The log writer no longer uses orjson, which closes the one path that serialized
+  user-influenced text.
