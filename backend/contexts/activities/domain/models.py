@@ -80,6 +80,18 @@ class VoteChoice(str, enum.Enum):
     REJECT = "reject"
 
 
+class GroupKind(str, enum.Enum):
+    """Which kind of group a group proposal or group session belongs to.
+
+    ``ROOM`` is the room group ([R30.49]): its id is the chatroom id, it exists
+    only while no live Member Group is bound to the room, and its members are the
+    room's participants other than the creator, guests included.
+    """
+
+    MEMBER_GROUP = "member_group"
+    ROOM = "room"
+
+
 class ActivityTypeScope(str, enum.Enum):
     """Who owns an ``ActivityType`` ([R30.02]).
 
@@ -138,6 +150,13 @@ class ActivityType:
     # type is not scored. Behavioural and owner-confidential like
     # ``validator_config`` ([R30.25]).
     creativity_scoring: dict[str, Any] | None = None
+    # [R30.50]: present exactly when the type is a game. Behavioural like
+    # ``group_config`` and shown to participants, since it states the rules.
+    game_config: dict[str, Any] | None = None
+
+    @property
+    def is_game(self) -> bool:
+        return self.game_config is not None
 
     def is_visible_to(self, project_id: uuid.UUID, *, opted_in: bool) -> bool:
         """Whether this type may be used from ``project_id`` ([R30.09], [R30.33]).
@@ -253,6 +272,8 @@ class ActivitySession:
     # ``subject_user_id`` is an anonymous guest's session id rather than a user's
     # (0098); read from the stored ``subject_kind``.
     subject_is_guest: bool = False
+    # Meaningful only on a group session (0115).
+    group_kind: GroupKind = GroupKind.MEMBER_GROUP
 
     @property
     def subject_kind(self) -> SubjectKind:
@@ -285,6 +306,8 @@ class ActivityActivation:
     deadline_at: dt.datetime | None = None
     # When the all-submitted wake was claimed ([R15.28]); None until then.
     completion_notified_at: dt.datetime | None = None
+    # Class-visible round brief fixed at start ([R30.21]); see `domain.round_brief`.
+    brief: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,12 +328,14 @@ class ActivationNotice:
 class ActivityActivationStartResult:
     """The activation a start returned, and the notice it wrote.
 
-    ``notice`` is ``None`` when the start returned an already running activation
-    of the same type: nothing began, so the room is told nothing.
+    ``notice`` is ``None`` and ``already_running`` is true when the start
+    returned an already running activation of the same type: nothing began, so
+    the room is told nothing and the requested brief was not applied.
     """
 
     activation: ActivityActivation
     notice: ActivationNotice | None = None
+    already_running: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +414,8 @@ class ProposalVote:
     user_id: uuid.UUID
     choice: VoteChoice
     created_at: dt.datetime
+    # ``user_id`` is an anonymous guest's session id (0115).
+    voter_is_guest: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,6 +447,10 @@ class GroupProposal:
     expires_at: dt.datetime
     resolved_at: dt.datetime | None = None
     submission_id: uuid.UUID | None = None
+    # ``proposer_user_id`` is an anonymous guest's session id (0115).
+    proposer_is_guest: bool = False
+    # ``ROOM`` when ``member_group_id`` is the chatroom id ([R30.49]).
+    group_kind: GroupKind = GroupKind.MEMBER_GROUP
 
     def may_vote(self, user_id: uuid.UUID) -> bool:
         """Whether this user holds a ballot. Membership of the group today is not
@@ -456,6 +487,7 @@ class MemberGroupRef:
 
     id: uuid.UUID
     name: str
+    kind: GroupKind = GroupKind.MEMBER_GROUP
 
 
 @dataclass(frozen=True, slots=True)
@@ -783,6 +815,56 @@ class ResearchExportSubmission:
     #: Both ``None`` for a type without creativity scoring.
     judge_status: str | None = None
     judge_scores: dict[str, Any] | None = None
+    #: The round the submission was answered under ([R33.10]); all ``None`` for
+    #: a pre-0077 session, which has no activation.
+    activation_id: uuid.UUID | None = None
+    round_started_at: dt.datetime | None = None
+    round_brief: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchExportGameMove:
+    """One committed turn of a game as the research export records it ([R30.54]).
+
+    ``added`` and ``removed`` are the face values of sets that were on the table, so
+    they are public by construction. A draw carries none, and no field names a tile
+    that stayed in a rack.
+    """
+
+    n: int
+    seat: int
+    turn: int
+    kind: str
+    automatic: bool
+    placed: int
+    added: tuple[tuple[str, ...], ...]
+    removed: tuple[tuple[str, ...], ...]
+    created_at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchExportGame:
+    """One finished or running game for the research export ([R30.54]).
+
+    The seats are the people the game was dealt to, in seat order. Racks, the pile and
+    the seed never leave the repository.
+    """
+
+    chatroom_id: uuid.UUID
+    activation_id: uuid.UUID
+    activity_type_key: str
+    status: str
+    end_reason: str | None
+    turns: int
+    dismantles_used: int
+    config: dict[str, Any]
+    lexicon_version: str
+    created_at: dt.datetime
+    finished_at: dt.datetime | None
+    #: ``(subject id, is_guest)`` per seat. A guest's id is its session id, the same
+    #: one its messages carry, so one code joins the game to the transcript.
+    seats: tuple[tuple[uuid.UUID, bool], ...]
+    moves: tuple[ResearchExportGameMove, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -813,6 +895,31 @@ class GroupSubmissionState:
 
 
 @dataclass(frozen=True, slots=True)
+class RoomGameState:
+    """What a room's agents are told about a running game ([R30.55]).
+
+    Counts and the table only. A rack is a number, the pile is a number, and the only
+    faces here are those of sets already placed on the shared table, so nothing built
+    from this type can carry a tile that is still hidden.
+    """
+
+    status: str
+    end_reason: str | None
+    turn: int
+    #: The subject id of the seat to move; ``None`` once the game has finished.
+    to_move: uuid.UUID | None
+    turn_deadline: dt.datetime
+    pile_count: int
+    dismantles_used: int
+    max_dismantles: int | None
+    unit: str
+    min_set_size: int
+    #: ``(subject id, tiles held)`` in seat order.
+    racks: tuple[tuple[uuid.UUID, int], ...]
+    table: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RoomActivityState:
     """What a room's agents are told about its activity ([R30.44]).
 
@@ -832,6 +939,10 @@ class RoomActivityState:
     #: participants, room creator excluded; ``None`` when presence is unavailable
     #: or the activity is a group one ([R30.44]).
     connected_progress: ConnectedProgress | None = None
+    #: The room's group work runs as one room group ([R30.49]).
+    room_group: bool = False
+    #: The running game of a game type; ``None`` for every other activity.
+    game: RoomGameState | None = None
 
 
 #: [R30.46] bounds, mirrored by the 0106 CHECKs.
@@ -897,6 +1008,7 @@ __all__ = [
     "EndedActivation",
     "FieldCoverage",
     "FieldCoverageCell",
+    "GroupKind",
     "GroupProposal",
     "GroupProposalResolution",
     "GroupProposalTally",

@@ -11,6 +11,10 @@ import type {
   ActivityTypeOut,
   ActivityTypePublicOut,
   ActivityActivationOut,
+  GameRulesOut,
+  GameStateOut,
+  SeatOut,
+  TileOut,
 } from '@shared/api-client'
 import type { ActivityValidationStatus } from '../sdk/types'
 
@@ -45,6 +49,9 @@ export interface ActivationView {
    *  when the round has no limit, or when the source (the room broadcast) does
    *  not carry one. */
   deadlineAt?: string | null
+  /** The round brief, plain text fixed at start ([R30.21]); null when none. Must be
+   *  rendered by interpolation: an agent writes it. */
+  brief?: string | null
 }
 
 /** A group's proposal and where its vote stands ([R30.41]). Carries the payload,
@@ -90,6 +97,24 @@ export function readGroupConsent(groupConfig: Record<string, unknown> | null | u
   if (!Number.isInteger(numerator) || !Number.isInteger(denominator)) return null
   if ((numerator as number) <= 0 || (denominator as number) <= 0) return null
   return { numerator: numerator as number, denominator: denominator as number }
+}
+
+/** The game as the caller may see it: their own rack and a count for every other. */
+export type GameState = GameStateOut
+export type GameRules = GameRulesOut
+export type GameSeat = SeatOut
+export type GameTile = TileOut
+
+/** The rules a type declares, or null for a worksheet type. Its presence is what
+ *  selects the board over the form, so a missing or malformed block must read as
+ *  "not a game" and never as a half-built board. */
+export function readGameRules(activityType: ActivityTypePublic | null | undefined): GameRules | null {
+  const rules = activityType?.game
+  if (!rules) return null
+  const { unit, min_set_size: minSetSize, turn_seconds: turnSeconds } = rules
+  if (unit !== 'component' && unit !== 'character') return null
+  if (!Number.isInteger(minSetSize) || !Number.isInteger(turnSeconds)) return null
+  return rules
 }
 
 export type { ActivityValidationStatus, ActivitySubmissionResult } from '../sdk/types'

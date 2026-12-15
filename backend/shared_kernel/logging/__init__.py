@@ -20,7 +20,7 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    # Lazy re-export: `setup` pulls in loguru + orjson, which lightweight
+    # Lazy re-export: `setup` pulls in loguru, which lightweight
     # consumers (e.g. the egress proxy, which only needs `redact`/`mask_str`)
     # must not be forced to install. Importing this package no longer drags in
     # those deps; they load only when `configure_logging` is actually accessed.

@@ -56,6 +56,24 @@ async def register_activity_validators_step(_settings: Settings) -> None:
     register_first_party_validators()
 
 
+async def configure_game_lexicons_step(settings: Settings) -> None:
+    """Hand the deployment's lexicon directory to the games feature ([R30.55]).
+
+    Not fatal: a deployment without Chinese Rummy has no directory, and a game
+    type started without one is refused with a clear error. A configured path
+    that is not a directory is logged, since that is a mount that did not happen.
+    """
+    from pathlib import Path
+
+    from contexts.activities.application.game_lexicons import configure_lexicon_directory
+
+    configured = settings.games.lexicon_dir
+    directory = Path(configured) if configured else None
+    if directory is not None and not directory.is_dir():
+        logger.warning("SMAP_GAMES_LEXICON_DIR is set but is not a directory; game types cannot start")
+    configure_lexicon_directory(directory)
+
+
 async def import_email_domain_policy_step(_settings: Settings) -> None:
     """R19a.13: import the legacy Redis policy into PostgreSQL, once, at boot.
 
@@ -106,6 +124,7 @@ INITIALIZERS: list[Initializer] = [
     confirm_re2_step,
     warn_email_step,
     register_activity_validators_step,
+    configure_game_lexicons_step,
     seed_users_step,
     # After seed_users_step: the imported row's `updated_by_user_id` is NULL, but
     # a later Admin write FKs to `users`, and running the policy import before

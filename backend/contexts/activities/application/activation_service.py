@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +19,7 @@ from contexts.activities.application.ports import (
     ActivitySessionCloser,
     ActivityTypeOptInReader,
     ActivityTypeReader,
+    GameLifecycle,
     GroupProposalExpirer,
 )
 from contexts.activities.application.reachability import resolve_reachable_type
@@ -31,6 +33,7 @@ from contexts.activities.domain.models import (
     ActivityActivationStartResult,
     ActivityType,
 )
+from contexts.activities.domain.round_brief import normalize_round_brief
 from contexts.activities.infrastructure.repositories.optin_repo import (
     ProjectActivityTypeOptInRepository,
 )
@@ -60,6 +63,19 @@ def _delegation_metadata(key: str, agent_id: uuid.UUID | None) -> dict[str, str]
     return {key: str(agent_id), "via": _VIA_AGENT_TOOL}
 
 
+@dataclass(frozen=True, slots=True)
+class _RoundStart:
+    """What creating one round needs, gathered so the start can run inside a savepoint."""
+
+    chatroom_id: uuid.UUID
+    activity_type: ActivityType
+    started_by_user_id: uuid.UUID
+    started_by_agent_id: uuid.UUID | None
+    brief: str | None
+    actor_ip: str | None
+    request_id: uuid.UUID | None
+
+
 class ActivationService:
     def __init__(
         self,
@@ -72,8 +88,12 @@ class ActivationService:
         proposal_repo: GroupProposalExpirer | None = None,
         notices: ActivationNoticeWriter | None = None,
         time_limits: RoomTimeLimitRepository | None = None,
+        games: GameLifecycle | None = None,
     ) -> None:
         self._db = db
+        # Built on first use: only a game type ever needs it, and constructing the
+        # game service reads settings.
+        self._games = games
         self._repo = activation_repo
         self._type_repo = type_repo
         # Defaulted from the session so the facade's construction stays a one-liner
@@ -92,6 +112,13 @@ class ActivationService:
         self._policy = ActivityPolicyService(db)
         self._time_limits = time_limits or RoomTimeLimitRepository(db)
 
+    def _game_lifecycle(self) -> GameLifecycle:
+        if self._games is None:
+            from contexts.activities.application.game_service import GameService
+
+            self._games = GameService(self._db)
+        return self._games
+
     async def start(
         self,
         *,
@@ -102,14 +129,17 @@ class ActivationService:
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
         started_by_agent_id: uuid.UUID | None = None,
+        brief: str | None = None,
     ) -> ActivityActivationStartResult:
         """Start a round. ``started_by_agent_id`` marks a delegated start ([R30.37]).
 
         The delegated path differs only in what is *recorded*: both gates below run
         identically for it, in the same order, on this same method — there is no
         second code path an agent could take. ``started_by_user_id`` is the granting
-        teacher either way.
+        teacher either way. ``brief`` is normalised here for both paths, before any
+        gate, so a refused brief produces nothing.
         """
+        normalized_brief = normalize_round_brief(brief)
         # Tenant isolation ([R30.09], [R30.33]): the caller supplies the type id,
         # so this is the gate — not the picker the facilitator chose it from.
         activity_type = await resolve_reachable_type(
@@ -126,12 +156,41 @@ class ActivationService:
         # activation, an audit event, or a room broadcast.
         await self._policy.assert_type_allowed(activity_type)
 
+        round_args = _RoundStart(
+            chatroom_id=chatroom_id,
+            activity_type=activity_type,
+            started_by_user_id=started_by_user_id,
+            started_by_agent_id=started_by_agent_id,
+            brief=normalized_brief,
+            actor_ip=actor_ip,
+            request_id=request_id,
+        )
+        if activity_type.is_game:
+            # A game that cannot be dealt (no lexicon, too few people connected) must
+            # leave no activation behind. The route rolls the request back on the
+            # error, but a delegated start is a tool that reports the error to the
+            # model and lets the turn commit, so the attempt is undone here, at the
+            # one place every caller passes through.
+            async with self._db.begin_nested():
+                return await self._start_round(round_args)
+        return await self._start_round(round_args)
+
+    async def _start_round(self, args: _RoundStart) -> ActivityActivationStartResult:
+        chatroom_id = args.chatroom_id
+        activity_type = args.activity_type
+        activity_type_id = activity_type.id
+        started_by_user_id = args.started_by_user_id
+        started_by_agent_id = args.started_by_agent_id
+        normalized_brief = args.brief
+        actor_ip = args.actor_ip
+        request_id = args.request_id
         activation_id = await self._repo.create_active(
             chatroom_id=chatroom_id,
             activity_type_id=activity_type_id,
             started_by_user_id=started_by_user_id,
             started_by_agent_id=started_by_agent_id,
             time_limit_minutes=await self.resolve_time_limit(chatroom_id, activity_type),
+            brief=normalized_brief,
         )
         if activation_id is None:
             active = await self._repo.get_active(chatroom_id)
@@ -139,8 +198,8 @@ class ActivationService:
                 raise ActivityActivationNotFound(str(chatroom_id))
             if active.activity_type_id != activity_type_id:
                 raise ActivityAlreadyActive(str(active.id))
-            # [R30.45]: nothing began, so no notice.
-            return ActivityActivationStartResult(activation=active)
+            # [R30.45]: nothing began, so no notice; the brief is immutable ([R30.21]).
+            return ActivityActivationStartResult(activation=active, already_running=True)
 
         activation = await self._repo.get(activation_id)
         if activation is None:  # pragma: no cover - inserted in this transaction
@@ -161,10 +220,19 @@ class ActivationService:
                     # (AC-12), and a `via: "facilitator"` on every historical row
                     # would be a claim this code never made about them.
                     **_delegation_metadata("started_by_agent_id", started_by_agent_id),
+                    # Presence and length only: the text is class-visible, but the
+                    # audit trail records facts about the action, not its content.
+                    **({"brief_chars": str(len(normalized_brief))} if normalized_brief else {}),
                 },
                 request_id=request_id,
             ),
         )
+        if activity_type.is_game:
+            # In this transaction, so a game that cannot be dealt (no lexicon, too
+            # few people connected) leaves no activation behind either.
+            await self._game_lifecycle().start_for_activation(
+                activation=activation, activity_type=activity_type
+            )
         notice = await self._notices.write(
             chatroom_id=chatroom_id,
             activation_id=activation.id,
@@ -203,6 +271,13 @@ class ActivationService:
             # AC-9. In the same transaction as the end, so there is no window in
             # which the round is over and a proposal can still be accepted.
             proposals_expired = await self._proposal_repo.expire_open_for_activation(activation_id)
+            # The type may already be soft-deleted by a cascade's caller; the notice
+            # then names no activity rather than failing the end.
+            ended_type = await self._type_repo.get(activation.activity_type_id)
+            # A type gone from under the round cannot say whether it was a game, so
+            # the lookup by activation decides; it is a no-op when there is no game.
+            if ended_type is None or ended_type.is_game:
+                await self._game_lifecycle().finish_for_activation(activation_id)
             await audit.emit(
                 self._db,
                 audit.AuditEvent(
@@ -221,13 +296,11 @@ class ActivationService:
                     request_id=request_id,
                 ),
             )
-            # Written on every end path, since every one comes through here. The
-            # type may already be soft-deleted by a cascade's caller; the notice
-            # then names no activity rather than failing the end.
+            # Written on every end path, since every one comes through here.
             notice = await self._notices.write(
                 chatroom_id=chatroom_id,
                 activation_id=activation_id,
-                activity_type=await self._type_repo.get(activation.activity_type_id),
+                activity_type=ended_type,
                 event=EVENT_ENDED,
             )
             updated = await self._repo.get(activation_id)

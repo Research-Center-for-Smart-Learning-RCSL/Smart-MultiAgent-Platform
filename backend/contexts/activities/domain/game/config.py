@@ -1,0 +1,116 @@
+"""The ``game_config`` of a game activity type ([R30.50]).
+
+Plain Python rather than a Pydantic model because the platform-install path and the
+type service must run the same rule, and the domain stays framework-free. Unknown
+keys are refused: a misspelt constraint that silently fell back to its default would
+change the difficulty of a study without anyone noticing.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from contexts.activities.domain.game.errors import GameConfigInvalid
+from contexts.activities.domain.game.model import Rules, TileUnit
+
+LEXICON_KEY = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+TURN_SECONDS_RANGE = (10, 900)
+RACK_SIZE_RANGE = (3, 12)
+PILE_SIZE_RANGE = (0, 60)
+MAX_DISMANTLES_CEILING = 99
+
+DEFAULT_RACK_SIZE = 8
+DEFAULT_PILE_SIZE = 6
+
+# What a participant may be shown of a type's rules. The deal sizes and the lexicon
+# key stay out: they are operator tuning, and the sizes are visible in play anyway.
+PUBLIC_RULE_KEYS = ("unit", "min_set_size", "max_dismantles", "turn_seconds")
+
+_REQUIRED = ("unit", "min_set_size", "turn_seconds", "lexicon")
+_OPTIONAL = ("max_dismantles", "rack_size", "pile_size")
+
+
+@dataclass(frozen=True, slots=True)
+class GameConfig:
+    unit: TileUnit
+    min_set_size: int
+    max_dismantles: int | None
+    turn_seconds: int
+    rack_size: int
+    pile_size: int
+    lexicon: str
+
+    def rules(self) -> Rules:
+        return Rules(
+            unit=self.unit,
+            min_set_size=self.min_set_size,
+            max_dismantles=self.max_dismantles,
+            turn_seconds=self.turn_seconds,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """The canonical stored form, so resubmitting a config is never a change."""
+        return {
+            "unit": self.unit.value,
+            "min_set_size": self.min_set_size,
+            "max_dismantles": self.max_dismantles,
+            "turn_seconds": self.turn_seconds,
+            "rack_size": self.rack_size,
+            "pile_size": self.pile_size,
+            "lexicon": self.lexicon,
+        }
+
+
+def public_rules(game_config: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The participant-visible rules of a stored ``game_config``; ``None`` for a worksheet.
+
+    Projects without re-validating: the config was checked when the type was
+    registered, and a realtime payload must not be lost to a parse error.
+    """
+    if not game_config:
+        return None
+    return {key: game_config.get(key) for key in PUBLIC_RULE_KEYS}
+
+
+def parse_game_config(raw: Any) -> GameConfig:
+    if not isinstance(raw, Mapping):
+        raise GameConfigInvalid("game_config must be an object")
+    unknown = sorted(set(raw) - set(_REQUIRED) - set(_OPTIONAL))
+    if unknown:
+        raise GameConfigInvalid(f"game_config has unknown keys: {', '.join(map(str, unknown))}")
+    missing = [key for key in _REQUIRED if key not in raw]
+    if missing:
+        raise GameConfigInvalid(f"game_config is missing: {', '.join(missing)}")
+
+    unit_raw = raw["unit"]
+    try:
+        unit = TileUnit(unit_raw)
+    except ValueError as exc:
+        raise GameConfigInvalid("game_config.unit must be 'component' or 'character'") from exc
+    lexicon = raw["lexicon"]
+    if not isinstance(lexicon, str) or not LEXICON_KEY.fullmatch(lexicon):
+        raise GameConfigInvalid("game_config.lexicon must be 1 to 64 letters, digits, hyphens or underscores")
+    max_dismantles = raw.get("max_dismantles")
+    if max_dismantles is not None:
+        max_dismantles = _bounded(raw, "max_dismantles", 1, MAX_DISMANTLES_CEILING)
+    return GameConfig(
+        unit=unit,
+        min_set_size=_bounded(raw, "min_set_size", 2, 4),
+        max_dismantles=max_dismantles,
+        turn_seconds=_bounded(raw, "turn_seconds", *TURN_SECONDS_RANGE),
+        rack_size=_bounded(raw, "rack_size", *RACK_SIZE_RANGE, default=DEFAULT_RACK_SIZE),
+        pile_size=_bounded(raw, "pile_size", *PILE_SIZE_RANGE, default=DEFAULT_PILE_SIZE),
+        lexicon=lexicon,
+    )
+
+
+def _bounded(raw: Mapping[str, Any], key: str, low: int, high: int, *, default: int | None = None) -> int:
+    value = raw.get(key, default)
+    # bool is an int in Python, and {"rack_size": true} would otherwise read as 1.
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise GameConfigInvalid(f"game_config.{key} must be an integer from {low} to {high}")
+    return int(value)

@@ -921,6 +921,31 @@ class ActivitySubmissionRepository:
         ).all()
         return {r.subject_user_id for r in rows}
 
+    async def valid_counts_since(self, *, activation_id: uuid.UUID, since: dt.datetime) -> tuple[int, int]:
+        """``(since_then, in_round)`` valid submissions, individual and group alike.
+
+        The submission wake's notice ([R15.28]); counted by ``created_at``, so an
+        asynchronously validated submission counts in the window it was made in.
+        """
+        joined = _SUB.join(_SESS, _SESS.c.id == _SUB.c.session_id)
+        row = (
+            await self._db.execute(
+                sa.select(
+                    sa.func.count().filter(_SUB.c.created_at >= since).label("since_then"),
+                    sa.func.count().label("in_round"),
+                )
+                .select_from(joined)
+                .where(
+                    sa.and_(
+                        _SESS.c.activation_id == activation_id,
+                        _SUB.c.deleted_at.is_(None),
+                        _SUB.c.is_valid.is_(True),
+                    )
+                )
+            )
+        ).one()
+        return int(row.since_then), int(row.in_round)
+
     async def round_subject_counts(self, *, activation_ids: Sequence[uuid.UUID]) -> list[RoundSubjectCount]:
         """Valid-only per-subject counts for the requested activity rounds."""
         if not activation_ids:
@@ -1025,9 +1050,12 @@ class ActivitySubmissionRepository:
             clauses.append(_SUB.c.created_at < created_before)
 
         rev = t.activity_type_revisions
+        act = t.activity_activations
         j = (
             _SUB.join(_TYPE, _SUB.c.activity_type_id == _TYPE.c.id)
             .join(_SESS, _SUB.c.session_id == _SESS.c.id)
+            # Outer: a pre-0077 session has no activation, and its row still exports.
+            .outerjoin(act, act.c.id == _SESS.c.activation_id)
             .outerjoin(
                 rev,
                 sa.and_(
@@ -1060,6 +1088,9 @@ class ActivitySubmissionRepository:
                 _SESS.c.subject_user_id,
                 _SESS.c.subject_member_group_id,
                 _SESS.c.subject_kind,
+                _SESS.c.activation_id,
+                act.c.created_at.label("round_started_at"),
+                act.c.brief.label("round_brief"),
             )
             .select_from(j)
             .where(sa.and_(*clauses))
@@ -1087,6 +1118,9 @@ class ActivitySubmissionRepository:
                 type_version=r.type_version,
                 judge_status=r.judge_status,
                 judge_scores=dict(r.judge_scores) if r.judge_scores is not None else None,
+                activation_id=r.activation_id,
+                round_started_at=r.round_started_at,
+                round_brief=r.round_brief,
             )
             for r in rows
         ]

@@ -23,6 +23,8 @@ from contexts.activities.application.example_service import (
     InstallReport,
     PlatformExample,
 )
+from contexts.activities.application.game_service import GameService
+from contexts.activities.application.game_view import GameRead, GameView, SeatView, TileView
 from contexts.activities.application.group_proposal_service import GroupProposalService
 from contexts.activities.application.observation_aggregates import ObservationAggregateService
 from contexts.activities.application.platform_events import PlatformActivityEvents
@@ -38,6 +40,7 @@ from contexts.activities.domain.errors import (
     ActivityTypeViolatesPolicy,
     PlatformActivityTypeReadOnly,
 )
+from contexts.activities.domain.game import GameStatus
 from contexts.activities.domain.group_consent import is_individual_type
 from contexts.activities.domain.models import (
     TIME_LIMIT_MINUTES_RANGE,
@@ -56,6 +59,7 @@ from contexts.activities.domain.models import (
     AttemptSummary,
     EndedActivation,
     FieldCoverage,
+    GroupKind,
     GroupProposalResolution,
     GroupProposalTally,
     GroupRoundView,
@@ -68,8 +72,10 @@ from contexts.activities.domain.models import (
     ProposalStateRow,
     ProposalStatus,
     RecentActivityRow,
+    ResearchExportGame,
     ResearchExportSubmission,
     RoomActivityState,
+    RoomGameState,
     RoundDashboardAggregate,
     RoundSubject,
     RoundSubjectCount,
@@ -82,6 +88,7 @@ from contexts.activities.domain.models import (
     WatchlistEntry,
 )
 from contexts.activities.infrastructure.repositories.activation_repo import ActivationRepository
+from contexts.activities.infrastructure.repositories.game_repo import GameRepository
 from contexts.activities.infrastructure.repositories.optin_repo import (
     ProjectActivityTypeOptInRepository,
 )
@@ -116,6 +123,8 @@ __all__ = [
     "CatalogueEntry",
     "EndedActivation",
     "FieldCoverage",
+    "GameRead",
+    "GameView",
     "GroupProposalResolution",
     "GroupProposalTally",
     "GroupRoundView",
@@ -131,7 +140,9 @@ __all__ = [
     "RoundDashboardAggregate",
     "RoundSubject",
     "RoundSubjectCount",
+    "SeatView",
     "SubjectKind",
+    "TileView",
     "TimeseriesBucket",
     "ValidationResult",
     "ValidatorInfo",
@@ -164,6 +175,15 @@ class ActivitiesFacade:
         self._aggregation = AggregationService(db)
         self._observation_aggregates = ObservationAggregateService(db)
         self._examples = ActivityExampleService(db)
+        self._games_service: GameService | None = None
+
+    @property
+    def _games(self) -> GameService:
+        # Built on first use: every route builds a facade, and only the game routes
+        # need the lexicon provider and the roster reader behind this service.
+        if self._games_service is None:
+            self._games_service = GameService(self._db)
+        return self._games_service
 
     # -- Types --------------------------------------------------------------
 
@@ -185,6 +205,7 @@ class ActivitiesFacade:
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
         creativity_scoring: dict[str, Any] | None = None,
+        game_config: dict[str, Any] | None = None,
     ) -> TypeRegistration:
         """Register a project-scoped type; the result carries any advisory warning
         the act produced, so a caller that ignores it still registers correctly."""
@@ -204,6 +225,7 @@ class ActivitiesFacade:
             actor_ip=actor_ip,
             request_id=request_id,
             creativity_scoring=creativity_scoring,
+            game_config=game_config,
         )
 
     async def update_type(
@@ -224,6 +246,7 @@ class ActivitiesFacade:
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
         creativity_scoring: dict[str, Any] | Keep | None = Keep.KEEP,
+        game_config: dict[str, Any] | Keep | None = Keep.KEEP,
     ) -> ActivityType:
         return await self._types.update(
             project_id=project_id,
@@ -241,6 +264,7 @@ class ActivitiesFacade:
             actor_ip=actor_ip,
             request_id=request_id,
             creativity_scoring=creativity_scoring,
+            game_config=game_config,
         )
 
     async def update_platform_type(
@@ -495,6 +519,7 @@ class ActivitiesFacade:
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
         started_by_agent_id: uuid.UUID | None = None,
+        brief: str | None = None,
     ) -> ActivityActivationStartResult:
         """Start a round; ``started_by_agent_id`` marks a delegated start ([R30.37]).
 
@@ -511,6 +536,7 @@ class ActivitiesFacade:
             actor_ip=actor_ip,
             request_id=request_id,
             started_by_agent_id=started_by_agent_id,
+            brief=brief,
         )
 
     async def end_activation(
@@ -555,16 +581,50 @@ class ActivitiesFacade:
         )
         submitted = await ActivitySubmissionRepository(self._db).submitted_groups(activation_id=current.id)
         progress = None
+        room_group = False
         if is_individual_type(activity_type):
             progress = await PlatformActivityEvents(self._db).connected_progress(chatroom_id, current)
+        elif activity_type is None or not activity_type.is_game:
+            # A game type is neither individual nor group ([R30.50]), so it has no
+            # room-group question to answer either.
+            from contexts.conversation.interfaces.facade import ConversationFacade
+
+            project_id = await ConversationFacade(self._db).project_id_for_chatroom(chatroom_id)
+            room_group = project_id is not None and await self._proposals.room_group_applies(
+                project_id=project_id, chatroom_id=chatroom_id
+            )
+        game = None
+        if activity_type is not None and activity_type.is_game:
+            game = await self._room_game_state(chatroom_id)
         return RoomActivityState(
+            room_group=room_group,
             activation=current,
             activity_type=activity_type,
+            game=game,
             open_proposals=tuple(p for p in proposals if p.status is ProposalStatus.OPEN),
             settled_proposals=tuple(p for p in proposals if p.status is not ProposalStatus.OPEN),
             submitted_groups=tuple(submitted),
             observed_at=observed_at,
             connected_progress=progress,
+        )
+
+    async def _room_game_state(self, chatroom_id: uuid.UUID) -> RoomGameState | None:
+        view = await self._games.peek(chatroom_id=chatroom_id)
+        if view is None:
+            return None
+        return RoomGameState(
+            status=view.status.value,
+            end_reason=view.end_reason.value if view.end_reason else None,
+            turn=view.turn,
+            to_move=view.seats[view.seat].subject_id if view.status is GameStatus.ACTIVE else None,
+            turn_deadline=view.turn_deadline,
+            pile_count=view.pile_count,
+            dismantles_used=view.dismantles_used,
+            max_dismantles=view.rules["max_dismantles"],
+            unit=view.rules["unit"],
+            min_set_size=view.rules["min_set_size"],
+            racks=tuple((s.subject_id, s.rack_count) for s in view.seats),
+            table=tuple(tuple(t.value for t in tiles) for tiles in view.table),
         )
 
     # -- Platform wake facts ([R15.28], [R30.46]) ---------------------------
@@ -579,6 +639,14 @@ class ActivitiesFacade:
         """Claim and audit the round's all-submitted fact, if it now holds."""
         return await PlatformActivityEvents(self._db).claim_if_complete(
             chatroom_id=chatroom_id, activation_id=activation_id
+        )
+
+    async def submission_window_event(
+        self, *, chatroom_id: uuid.UUID, activation_id: uuid.UUID, window_started_at: dt.datetime
+    ) -> PlatformActivityEvent | None:
+        """The debounced submission wake's event at the end of its window."""
+        return await PlatformActivityEvents(self._db).submission_window_event(
+            chatroom_id=chatroom_id, activation_id=activation_id, window_started_at=window_started_at
         )
 
     async def room_time_limits(self, chatroom_id: uuid.UUID) -> dict[uuid.UUID, int | None]:
@@ -736,6 +804,29 @@ class ActivitiesFacade:
 
     # -- Sessions -----------------------------------------------------------
 
+    async def read_game(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameRead:
+        """The room's game as the viewer may see it; may persist expired turns, so commit."""
+        return await self._games.read(chatroom_id=chatroom_id, viewer_subject_id=viewer_subject_id)
+
+    async def play_game(
+        self,
+        *,
+        chatroom_id: uuid.UUID,
+        subject_id: uuid.UUID,
+        base_version: int,
+        table: Sequence[Sequence[int]],
+    ) -> GameView:
+        return await self._games.play(
+            chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version, table=table
+        )
+
+    async def draw_game(
+        self, *, chatroom_id: uuid.UUID, subject_id: uuid.UUID, base_version: int
+    ) -> GameView:
+        return await self._games.draw(
+            chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version
+        )
+
     async def open_session(
         self,
         *,
@@ -811,7 +902,10 @@ class ActivitiesFacade:
     async def purge_user_activity_rows(self, user_id: uuid.UUID) -> tuple[int, int]:
         """Erase a hard-deleted user's sessions and produced submissions,
         ``(sessions, produced)`` -- what the ``users`` cascades did before 0098.
-        Caller owns commit and runs this before deleting the ``users`` row."""
+        Caller owns commit and runs this before deleting the ``users`` row.
+        Their group proposals and votes go first, as the 0115-dropped cascades
+        did: a proposal may point at a submission the session purge removes."""
+        await self._proposals.purge_user_rows(user_id)
         return await self._sessions.purge_user_rows(user_id)
 
     async def get_session_for_round(
@@ -855,6 +949,8 @@ class ActivitiesFacade:
         payload: dict[str, Any],
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
+        group_kind: GroupKind = GroupKind.MEMBER_GROUP,
+        proposer_is_guest: bool = False,
     ) -> GroupProposalResolution:
         """Open a group's proposal for the live round (AC-5).
 
@@ -872,6 +968,8 @@ class ActivitiesFacade:
             payload=payload,
             actor_ip=actor_ip,
             request_id=request_id,
+            group_kind=group_kind,
+            proposer_is_guest=proposer_is_guest,
         )
 
     async def vote_on_group_proposal(
@@ -884,6 +982,7 @@ class ActivitiesFacade:
         approve: bool,
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
+        voter_is_guest: bool = False,
     ) -> GroupProposalResolution:
         """Record one pinned voter's decision; the result says whether it settled
         the vote and, on acceptance, carries the submission and its reactive-rules
@@ -896,6 +995,7 @@ class ActivitiesFacade:
             approve=approve,
             actor_ip=actor_ip,
             request_id=request_id,
+            voter_is_guest=voter_is_guest,
         )
 
     async def withdraw_group_proposal(
@@ -906,6 +1006,7 @@ class ActivitiesFacade:
         caller_user_id: uuid.UUID,
         actor_ip: str | None,
         request_id: uuid.UUID | None = None,
+        caller_is_guest: bool = False,
     ) -> GroupProposalTally:
         return await self._proposals.withdraw(
             chatroom_id=chatroom_id,
@@ -913,6 +1014,7 @@ class ActivitiesFacade:
             caller_user_id=caller_user_id,
             actor_ip=actor_ip,
             request_id=request_id,
+            caller_is_guest=caller_is_guest,
         )
 
     async def list_group_proposals(
@@ -1084,10 +1186,20 @@ class ActivitiesFacade:
 
         Imported inside the method so the tenancy context stays off this module's
         import graph until a room actually has a group subject.
+
+        An id no Member Group holds is tried as a room: a room group's id is its
+        room's id ([R30.49]) and resolves to the room's name, for every caller
+        (the context block and the dashboard watchlist alike).
         """
+        from contexts.conversation.interfaces.facade import ConversationFacade
         from contexts.tenancy.interfaces.facade import TenancyFacade
 
-        return await TenancyFacade(self._db).member_group_names(group_ids)
+        names = dict(await TenancyFacade(self._db).member_group_names(list(group_ids)))
+        unresolved = [g for g in group_ids if g not in names]
+        if unresolved:
+            rooms = await ConversationFacade(self._db).get_chatrooms(unresolved)
+            names.update({room_id: room.name for room_id, room in rooms.items()})
+        return names
 
     async def list_recent_activity(self, chatroom_id: uuid.UUID, limit: int) -> Sequence[RecentActivityRow]:
         """Bounded, most-recent-first activity for the observer context provider
@@ -1170,6 +1282,20 @@ class ActivitiesFacade:
     ) -> list[ResearchExportSubmission]:
         """Submissions for the research data export ([R33.10])."""
         return await self._aggregation.list_for_research_export(
+            chatroom_ids=chatroom_ids,
+            created_after=created_after,
+            created_before=created_before,
+        )
+
+    async def list_games_for_research_export(
+        self,
+        *,
+        chatroom_ids: Sequence[uuid.UUID],
+        created_after: dt.datetime | None = None,
+        created_before: dt.datetime | None = None,
+    ) -> list[ResearchExportGame]:
+        """Games for the research data export ([R30.54]): public facts only."""
+        return await GameRepository(self._db).list_for_research_export(
             chatroom_ids=chatroom_ids,
             created_after=created_after,
             created_before=created_before,

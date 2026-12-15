@@ -1,4 +1,4 @@
-import type { ActivityGroupProposalOut } from '@shared/api-client'
+import type { ActivityGroupProposalOut, GameStateOut } from '@shared/api-client'
 
 let _seq = 0
 function seq(): number {
@@ -123,6 +123,35 @@ export function buildGroupProposal(
     expires_at: null,
     resolved_at: null,
     submission_id: null,
+    ...overrides,
+  }
+}
+
+/** A game as one seated viewer reads it ([R30.52]): seat 1 of 3, holding tiles 1 to 4,
+ *  with the first turn theirs and a set already on the table. Typed on the wire shape
+ *  so a field the board reads cannot silently drift out of the fixture. */
+export function buildGameState(overrides: Partial<GameStateOut> = {}): GameStateOut {
+  const tile = (id: number, value: string) => ({ id, value })
+  return {
+    game_id: 'g_1',
+    activation_id: 'act_1',
+    version: 3,
+    status: 'active',
+    end_reason: null,
+    rules: { unit: 'component', min_set_size: 2, max_dismantles: 2, turn_seconds: 90 },
+    turn: 4,
+    seat: 1,
+    turn_deadline: '2999-01-01T00:00:00Z',
+    pile_count: 5,
+    dismantles_used: 0,
+    table: [[tile(10, '木'), tile(11, '木')]],
+    seats: [
+      { seat: 0, subject_id: 'u_amy', is_guest: false, rack_count: 6 },
+      { seat: 1, subject_id: 'u_bob', is_guest: false, rack_count: 4 },
+      { seat: 2, subject_id: 'g_cat', is_guest: true, rack_count: 7 },
+    ],
+    my_seat: 1,
+    my_rack: [tile(1, '亻'), tile(2, '木'), tile(3, '日'), tile(4, '月')],
     ...overrides,
   }
 }

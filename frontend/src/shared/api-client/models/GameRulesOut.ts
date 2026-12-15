@@ -1,0 +1,14 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * The rules in force, which participants are shown ([R30.50]).
+ */
+export type GameRulesOut = {
+    max_dismantles: (number | null);
+    min_set_size: number;
+    turn_seconds: number;
+    unit: 'component' | 'character';
+};
+

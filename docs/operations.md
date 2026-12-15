@@ -577,6 +577,76 @@ legacy keys hold the policy you intend.
 
 ---
 
+## 7b. Chinese Rummy lexicon packs
+
+Chinese Rummy is an activity type whose rounds are played on a shared board. Which sets of
+tiles count as a character or a word comes from a lexicon pack, which is deployment data and
+never part of the repository. A deployment without packs runs normally; starting a game type
+is refused with a message that no lexicon is configured, and every other activity type is
+unaffected.
+
+### 7b.1 Configuration
+
+`SMAP_GAMES_LEXICON_DIR` names a directory inside the container that holds one JSON file per
+pack, named `<key>.json`. The key is the `lexicon` value in a game type's `game_config` and is
+limited to letters, digits, hyphens and underscores. Both `backend-web` and `backend-worker`
+need the directory, because a game started by a delegated agent is dealt inside the worker.
+The staging overlay mounts the host directory `${SMAP_GAMES_LEXICON_HOST_DIR}` (default
+`deploy/compose/data/lexicons`) read-only at `/srv/lexicons` and sets the variable for both
+services. A configured path that is not a directory is logged at startup as a mount that did not
+happen.
+
+### 7b.2 Pack format
+
+A pack is a JSON object with `format` (currently `1`), a `version` string recorded on every game
+played under it, an optional `equivalents` list of tile groups that are interchangeable, and
+the `component` and `character` entry lists. Each entry has the resulting `text` and, for
+component entries, the `parts` that form it. A pack is limited to 32 MiB and 500,000 entries per
+list; anything larger or malformed is refused when a game starts, and the facilitator sees only
+that the pack is unavailable. The reason, which names the pack and never a path, is written to
+the backend log. `backend/tests/fixtures/rummy/fixture.json` is a small working example.
+
+### 7b.3 Updating a pack
+
+Packs are read on demand and cached by file modification time and size, so replacing a file takes
+effect in each process without a restart. A game already running validates its later plays against
+the replacement while its recorded lexicon version stays the one it was dealt under, so replace a
+pack between rounds. Replace the file atomically (write to a temporary name in the same directory,
+then rename) so that no request reads a half-written pack.
+
+### 7b.4 Building packs from the research tables
+
+`python -m smap.lexicon` (run from `backend/`) builds the two packs the shipped course names from
+the research team's derived tables, which stay outside the repository. `components` reads the pair
+table and the glyph-variant table and writes `components.json`; `words` reads the simplified
+dictionary, the word-frequency table and the common-character table and writes `words.json`. Both
+take `--out-dir`, the directory that is mounted as the lexicon directory, and `--key` when a game
+type names a different pack.
+
+The component pack holds the characters the pair table decomposes into two components. Only the
+variant groups typed as the same component in another glyph form (for example the person radical
+written 人 or 亻) become equivalent tiles; groups of look-alike but different components are left
+out, because treating them as equal would accept wrong sets. The research table names the ear
+radical in two groups, one for 邑 and one for 阜, and a tile can belong to one class only, so the
+converter joins overlapping groups and prints a note when it does. The research team should
+confirm that join. The word pack keeps two-character dictionary words that are not proper nouns or
+spelling variants, whose characters are both in the common set, and whose frequency is at least
+`--min-frequency` (default 1e-6). Words and characters to withhold from participants are passed as
+`--exclude-words` and `--exclude-chars`, one entry per line; the lists belong to the research team
+and are not kept in the repository.
+
+Every pack is parsed by the server's own reader before it is written, so a pack that the command
+accepts is one a game can load, and the file is written through a temporary name and a rename. Its
+`version` is derived from the content, so rebuilding from unchanged tables gives the same version.
+The pair table covers two-component characters only, so a game type with `min_set_size` 3 on
+components has no entries to deal from.
+
+Packs are one directory for the whole deployment: any project owner can name any key in a game
+type, and whether a start succeeds reveals whether that key exists. Keep nothing in a pack that
+must be confidential between projects.
+
+---
+
 ## 8. Runbooks (selected high-impact scenarios)
 
 ### 8.1 "Vault is sealed after host restart"

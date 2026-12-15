@@ -35,3 +35,4 @@ export {
   type ResizablePanel,
   type ResizablePanelOptions,
 } from './useResizablePanel'
+export { useSplitPane, type SplitPaneOptions } from './useSplitPane'

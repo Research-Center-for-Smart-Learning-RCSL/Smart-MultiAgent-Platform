@@ -32,6 +32,7 @@ from arq import cron, func
 from arq.connections import RedisSettings
 
 import app.db_registry as _db_registry  # noqa: F401 — table imports
+from app.bootstrap.startup import configure_game_lexicons_step
 from app.config.settings import get_settings
 from app.workers.agent_fs_gc import AGENT_FS_GC_TIMEOUT_S
 from app.workers.agent_fs_gc import sweep_once as _agent_fs_gc_sweep_once
@@ -42,6 +43,7 @@ from app.workers.tasks.activities import (
     check_all_submitted,
     expire_group_proposals,
     score_activity_submission,
+    submission_received_wake,
     validate_activity_submission,
 )
 from app.workers.tasks.advisory import daily_org_advisory_snapshot
@@ -234,7 +236,12 @@ async def _live_agents(agent_ids: set[uuid.UUID]) -> set[uuid.UUID]:
 
 
 async def _startup(ctx: dict[str, Any]) -> None:
-    configure_logging(get_settings().logging)
+    settings = get_settings()
+    configure_logging(settings.logging)
+    # A delegated start_activity runs in this process, and a game round is dealt
+    # from the lexicon directory the web lifespan would otherwise be the only one
+    # to configure.
+    await configure_game_lexicons_step(settings)
     _start_healthz_sidecar()
     # ASYNC-2: punch revoked / carry-withdrawn DEKs out of this worker's
     # in-process provider_router cache the moment the pub/sub event fires.
@@ -371,6 +378,7 @@ class WorkerSettings:
             max_tries=1,
         ),
         check_all_submitted,
+        submission_received_wake,
         activities_watchdog,
         expire_group_proposals,
         retention_sweep,

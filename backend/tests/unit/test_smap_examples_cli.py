@@ -6,6 +6,7 @@ settings and schema well-formedness of both seeded types).
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import uuid
@@ -378,6 +379,45 @@ class TestSeederIdempotency:
         assert kwargs["project_id"] == project_id
         assert kwargs["actor_user_id"] == owner_id
         assert kwargs["actor_ip"] is None
+
+
+class TestSeederForwardsWhatTheCourseDeclares:
+    """A field a course file sets must reach the type it creates.
+
+    The seeder lists the registration arguments by hand, so a field added to the
+    course schema is silently dropped until someone notices a seeded type that does
+    not behave as the course says; a Chinese Rummy type seeded without its
+    ``game_config`` is an ordinary worksheet with the turn schema.
+    """
+
+    @pytest.mark.parametrize("course", ["creative-thinking", "chinese-character-creativity", "chinese-rummy"])
+    async def test_every_declared_field_is_passed_to_registration(
+        self, monkeypatch: pytest.MonkeyPatch, course: str
+    ) -> None:
+        types = load_course(course).activity_types
+        facade = _facade(existing_keys=[])
+        _patch_infra(monkeypatch, facade)
+
+        await _seeding.seed_course(project_id=uuid.uuid4(), owner_user_id=uuid.uuid4(), activity_types=types)
+
+        sent = {c.kwargs["key"]: c.kwargs for c in facade.register_type.await_args_list}
+        assert set(sent) == {t.key for t in types}
+        for course_type in types:
+            for course_field in dataclasses.fields(CourseActivityType):
+                assert sent[course_type.key][course_field.name] == getattr(course_type, course_field.name), (
+                    f"{course_type.key}.{course_field.name} did not reach register_type"
+                )
+
+    async def test_a_game_course_type_carries_its_rules(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        types = load_course("chinese-rummy").activity_types
+        facade = _facade(existing_keys=[])
+        _patch_infra(monkeypatch, facade)
+
+        await _seeding.seed_course(project_id=uuid.uuid4(), owner_user_id=uuid.uuid4(), activity_types=types)
+
+        configs = {c.kwargs["key"]: c.kwargs["game_config"] for c in facade.register_type.await_args_list}
+        assert configs["chinese-rummy-components"]["unit"] == "component"
+        assert configs["chinese-rummy-words"]["unit"] == "character"
 
 
 class TestRunReturnsTheReport:

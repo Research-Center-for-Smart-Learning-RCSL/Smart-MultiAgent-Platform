@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from app.plugins.activity_validators import register_first_party_validators
+from contexts.activities.domain.game import GAME_TURN_PAYLOAD_SCHEMA, GAME_TURN_VALIDATOR_ID
 from contexts.activities.domain.models import ValidatorKind
 from smap.examples._catalogue import (
     CourseFileInvalid,
@@ -61,6 +62,7 @@ MANDALA: dict[str, Any] = {
     "echo_includes_content": False,
     "group_config": None,
     "default_time_limit_minutes": None,
+    "game_config": None,
     "payload_schema": {
         "type": "object",
         "properties": {
@@ -105,6 +107,7 @@ NEXT_STEPS: dict[str, Any] = {
     "echo_includes_content": False,
     "group_config": None,
     "default_time_limit_minutes": None,
+    "game_config": None,
     "payload_schema": {
         "type": "object",
         "properties": {
@@ -129,6 +132,7 @@ THREE_EMOTIONS: dict[str, Any] = {
     "echo_includes_content": False,
     "group_config": None,
     "default_time_limit_minutes": None,
+    "game_config": None,
     "payload_schema": {
         "type": "object",
         "properties": {
@@ -158,6 +162,7 @@ SIX_HATS: dict[str, Any] = {
     "echo_includes_content": False,
     "group_config": None,
     "default_time_limit_minutes": None,
+    "game_config": None,
     "payload_schema": {
         "type": "object",
         "properties": {
@@ -199,6 +204,7 @@ SHARED_CASE: dict[str, Any] = {
     "echo_includes_content": False,
     "group_config": {"consent": {"numerator": 2, "denominator": 3}},
     "default_time_limit_minutes": None,
+    "game_config": None,
     "payload_schema": {
         "type": "object",
         "properties": {
@@ -625,3 +631,116 @@ class TestShippedTimeLimits:
 
         with pytest.raises(CourseFileInvalid, match="default_time_limit_minutes"):
             load_course("fixture-course", root=tmp_path)
+
+
+_GAME_RULES: dict[str, Any] = {
+    "unit": "component",
+    "min_set_size": 2,
+    "turn_seconds": 90,
+    "lexicon": "components",
+}
+
+
+def _game_document() -> dict[str, Any]:
+    document = _course_document()
+    document["activity_types"][0].update(
+        validator_config={"validator_id": GAME_TURN_VALIDATOR_ID},
+        payload_schema=copy.deepcopy(GAME_TURN_PAYLOAD_SCHEMA),
+        game_config=dict(_GAME_RULES),
+    )
+    return document
+
+
+class TestShippedGameCourse:
+    """The Chinese Rummy types ship as a course ([R30.50])."""
+
+    def test_both_levels_are_game_types_with_the_fixed_shape(self) -> None:
+        course = load_course("chinese-rummy")
+        assert {t.key: t.game_config["unit"] for t in course.activity_types if t.game_config} == {
+            "chinese-rummy-components": "component",
+            "chinese-rummy-words": "character",
+        }
+        for activity_type in course.activity_types:
+            assert activity_type.payload_schema == GAME_TURN_PAYLOAD_SCHEMA
+            assert activity_type.validator_config == {"validator_id": GAME_TURN_VALIDATOR_ID}
+            assert activity_type.group_config is None
+
+    def test_a_game_type_names_its_own_lexicon_pack(self) -> None:
+        packs = {
+            t.game_config["lexicon"] for t in load_course("chinese-rummy").activity_types if t.game_config
+        }
+        assert packs == {"components", "words"}
+
+
+class TestLoaderAndGameTypes:
+    def _load_broken(self, tmp_path: Path, mutate: Any) -> str:
+        document = _game_document()
+        mutate(document)
+        _write_course(tmp_path, document, name="fixture-course.json")
+        with pytest.raises(CourseFileInvalid) as excinfo:
+            load_course("fixture-course", root=tmp_path)
+        message = str(excinfo.value)
+        assert "fixture-course.json" in message, message
+        assert "game_config" in message, message
+        return message
+
+    def test_a_game_type_loads_with_its_canonical_config(self, tmp_path: Path) -> None:
+        _write_course(tmp_path, _game_document())
+        (activity_type,) = load_course("fixture-course", root=tmp_path).activity_types
+        assert activity_type.game_config == {
+            **_GAME_RULES,
+            "max_dismantles": None,
+            "rack_size": 8,
+            "pile_size": 6,
+        }
+
+    def test_a_worksheet_type_has_no_game_config(self, tmp_path: Path) -> None:
+        _write_course(tmp_path, _course_document())
+        (activity_type,) = load_course("fixture-course", root=tmp_path).activity_types
+        assert activity_type.game_config is None
+
+    def test_an_explicit_null_is_a_worksheet(self, tmp_path: Path) -> None:
+        document = _course_document()
+        document["activity_types"][0]["game_config"] = None
+        _write_course(tmp_path, document)
+        (activity_type,) = load_course("fixture-course", root=tmp_path).activity_types
+        assert activity_type.game_config is None
+
+    def test_out_of_range_rules_are_named(self, tmp_path: Path) -> None:
+        message = self._load_broken(
+            tmp_path, lambda doc: doc["activity_types"][0]["game_config"].update(min_set_size=9)
+        )
+        assert "min_set_size" in message
+
+    def test_an_unknown_rule_is_refused(self, tmp_path: Path) -> None:
+        message = self._load_broken(
+            tmp_path, lambda doc: doc["activity_types"][0]["game_config"].update(colour="red")
+        )
+        assert "colour" in message
+
+    def test_a_game_cannot_be_a_group_type(self, tmp_path: Path) -> None:
+        message = self._load_broken(
+            tmp_path,
+            lambda doc: doc["activity_types"][0].update(
+                group_config={"consent": {"numerator": 1, "denominator": 2}}
+            ),
+        )
+        assert "group_config" in message
+
+    def test_a_game_must_use_the_game_turn_validator(self, tmp_path: Path) -> None:
+        message = self._load_broken(
+            tmp_path,
+            lambda doc: doc["activity_types"][0].update(
+                validator_config={"validator_id": "filled_count", "min_filled": 1}
+            ),
+        )
+        assert GAME_TURN_VALIDATOR_ID in message
+
+    def test_a_game_must_use_the_fixed_payload_schema(self, tmp_path: Path) -> None:
+        message = self._load_broken(
+            tmp_path,
+            lambda doc: doc["activity_types"][0].update(
+                payload_schema={"type": "object", "properties": {"turn": {"type": "integer"}}}
+            ),
+        )
+        assert "payload schema" in message

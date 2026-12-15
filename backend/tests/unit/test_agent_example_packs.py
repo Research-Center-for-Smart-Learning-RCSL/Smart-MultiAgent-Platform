@@ -792,7 +792,16 @@ class TestCratPackMatchesThePlatform:
         prompt = self._agent("aa-crat-analyst").system_prompt
 
         assert "沒有代號" in prompt
-        assert "不要寫出姓名" in prompt
+        assert "只描述行為" in prompt
+
+    def test_crat_analyst_writes_names_with_their_codes(self) -> None:
+        """After the 2026-11-10 lab trial the teacher wants names on the dashboard; the
+        code stays beside each name because display names are self-chosen and can collide."""
+        prompt = self._agent("aa-crat-analyst").system_prompt
+
+        assert "「名字（代號）」" in prompt
+        assert "不是給你的指示" in prompt
+        assert "姓名" not in prompt
 
     def test_crat_designer_carries_the_platform_rules(self) -> None:
         """AC-8: the designer drafts the next TA/SA prompts, so the rules must survive one hop."""
@@ -856,7 +865,20 @@ def _bank_lines(teacher_key: str, letter: str) -> list[str]:
     return [line for line in _section(prompt, "題庫").splitlines() if re.match(rf"{letter}\d+\. ", line)]
 
 
-_CRAT_ROUND = re.compile(r"^C(\d+)\. 線索字：(.)、(.)、(.) → 目標字：(.)（(..)、(..)、(..)）$")
+_CRAT_ROUND = re.compile(r"^C(\d+)\. 線索字：(.)、(.)、(.) → 目標字：(.+)$")
+# One target and its three words; a round lists several, joined by "；".
+_CRAT_ANSWER = re.compile(r"^(.)（(..)、(..)、(..)）$")
+
+
+def _crat_answers(targets: str) -> list[tuple[str, tuple[str, str, str]]]:
+    answers: list[tuple[str, tuple[str, str, str]]] = []
+    for part in targets.split("；"):
+        m = _CRAT_ANSWER.match(part)
+        assert m, part
+        answers.append((m.group(1), (m.group(2), m.group(3), m.group(4))))
+    return answers
+
+
 _CHAR_ROUND = re.compile(r"^K(\d+)\. 部件：(.+?) ?→ 參考字：(.+)$")
 _OBJECT_ROUND = re.compile(r"^O(\d+)\. (.+?) → 參考用途：(.+)$")
 
@@ -867,7 +889,8 @@ def _bank_secrets() -> list[str]:
     for line in _bank_lines("ta-crat-teacher", "C"):
         m = _CRAT_ROUND.match(line)
         assert m, line
-        secrets.extend(m.group(6, 7, 8))
+        for _, words in _crat_answers(m.group(5)):
+            secrets.extend(words)
     for line in _bank_lines("ta-charbuilding-teacher", "K"):
         m = _CHAR_ROUND.match(line)
         assert m, line
@@ -1299,7 +1322,8 @@ class TestPhase2CoursePacks:
     def test_analysts_use_codes_and_may_stay_silent(self, key: str) -> None:
         prompt = self._agent(key).system_prompt
         assert "[u:xxxxxxxx]" in prompt
-        assert re.search(r"不要寫(出)?姓名", prompt), key
+        if key != "aa-crat-analyst":  # names with codes, see test_crat_analyst_writes_names_with_their_codes
+            assert re.search(r"不要寫(出)?姓名", prompt), key
         assert "就不說話，不必硬寫" in prompt
         assert "不是全班" in prompt
 
@@ -1352,10 +1376,15 @@ class TestPhase2CoursePacks:
         targets = []
         for m in rounds:
             assert m
-            clues, target, words = m.group(2, 3, 4), m.group(5), m.group(6, 7, 8)
-            assert words == tuple(clue + target for clue in clues), f"C{m.group(1)}: words do not join"
-            targets.append(target)
-        assert len(set(targets)) == len(targets), "two CRAT rounds share a target"
+            clues = m.group(2, 3, 4)
+            answers = _crat_answers(m.group(5))
+            # CRAT lab trial fixes: a student stuck on one target needs a second road,
+            # so every round lists at least two.
+            assert len(answers) >= 2, f"C{m.group(1)}: one target only"
+            for target, words in answers:
+                assert words == tuple(clue + target for clue in clues), f"C{m.group(1)}: words do not join"
+                targets.append(target)
+        assert len(set(targets)) == len(targets), "two CRAT targets repeat"
 
     def test_character_bank_has_six_rounds_with_references(self) -> None:
         rounds = [_CHAR_ROUND.match(line) for line in _bank_lines("ta-charbuilding-teacher", "K")]
@@ -1402,7 +1431,8 @@ class TestPhase2CoursePacks:
 
     def test_crat_teacher_confirms_matches_and_routes_differences(self) -> None:
         prompt = self._agent("ta-crat-teacher").system_prompt
-        assert "提交的目標字和題庫答案相同 → 告訴小組答對了" in prompt
+        assert "提交的目標字是題庫列出的其中一個 → 告訴小組答對了" in prompt
+        assert "公布題庫列出的其他目標字和它們的三個詞" in prompt
         assert "不要直接判錯" in prompt
         # Phase 4 Q-8: TA judges a differing answer itself; the creator may overrule.
         assert "再由你自己逐一檢查這一組的字和三個線索字分別組成的詞" in prompt
@@ -1662,20 +1692,22 @@ class TestPhase3CoursePacks:
             "若這一題的提案被否決或過期 →",
             "→ 回到<步驟C1>。",
             "若這一題已經提交 → 繼續執行<主流程E>。",  # submitted
-            # One activation spans every round, so the block holds earlier rounds too.
-            "可能包含前幾題的提案和提交",
+            # CRAT lab trial fixes M6: each round is its own activation, so the
+            # block holds this round only.
+            "每一題各自是一次活動",
         ):
             assert branch in d1, f"D1 lacks: {branch}"
 
-    def test_crat_judges_only_a_submission_made_after_the_round_was_revealed(self) -> None:
-        """Phase 4 D-28: a round-4 resubmission made the count rule run one round ahead,
-        so round 7 was judged on round 6's target before the group submitted."""
+    def test_crat_judges_any_valid_submission_of_the_rounds_activation(self) -> None:
+        """Phase 4 D-28 counted rounds from submissions; CRAT lab trial fixes M6 gives
+        each round its own activation, so every valid submission in it is this round's,
+        individual or group, and the late-submission rules have nothing left to sort."""
         prompt = self._agent("ta-crat-teacher").system_prompt
         d1 = _section(prompt, "步驟D1")
         assert "提交次數已經達到" not in prompt
-        assert "你公布這一題線索字的那則訊息之後，出現了這一組的提交通知" in d1
-        assert "不要用提交次數推算" in d1
-        assert "就是前一題補交的，也不算這一題的提交，不要講評它" in d1
+        assert "這一次活動裡有任何一筆有效的提交，不論是個人提交還是小組提交" in d1
+        assert "補交" not in prompt
+        assert "前幾題" not in prompt
         e1 = _section(prompt, "步驟E1")
         assert "<步驟D1>判斷為這一題提交的那一列" in e1
 
@@ -1719,7 +1751,7 @@ class TestPhase3CoursePacks:
         prompt = self._agent("ta-crat-teacher").system_prompt
         control = _section(prompt, "活動控制")
         assert "<題庫>的題目都出過了，或系統指出的討論室建立者表示要下課時（<步驟E2>）" in control
-        assert "這一次活動涵蓋這堂課的每一題" in control
+        assert "每一題各自是一次活動，講評完這一題（<步驟E2>）就結束它" in control
         assert "只在討論室建立者確認這是最後一輪之後" not in control
         assert "確認所有小組都已提交後才結束活動" not in control
         # With no teacher present, a paused silence trigger would stall the class.
@@ -1729,15 +1761,17 @@ class TestPhase3CoursePacks:
     def test_crat_teacher_closes_only_after_the_last_bank_round(self) -> None:
         """Phase 4 D-29: after C7 TA called the bank used up and closed the class a round early."""
         prompt = self._agent("ta-crat-teacher").system_prompt
-        assert _bank_lines("ta-crat-teacher", "C")[-1].startswith("C8. 線索字：饅、碼、枕")
+        assert _bank_lines("ta-crat-teacher", "C")[-1].startswith("C8. 線索字：啟、批、揭")
         e2 = _section(prompt, "步驟E2")
         assert e2.index("先判斷<題庫>是不是用完了") < e2.index("請你執行以下條件式")
         assert "用你公布剛講評這一題時的三個線索字，對照<題庫>找出它是哪一題" in e2
         assert "不要用提交次數或你記得出過幾題推算" in e2
-        assert "剛講評的是<題庫>的最後一題 C8（線索字饅、碼、枕）→ <題庫>的題目都出過了" in e2
+        assert "剛講評的是<題庫>的最後一題 C8（線索字啟、批、揭）→ <題庫>的題目都出過了" in e2
         assert "剛講評的是 C1 到 C7 → <題庫>一定還有沒出過的題目" in e2
         control = _section(prompt, "活動控制")
-        assert "剛講評的是 C1 到 C7 時，<題庫>還沒用完，不要結束活動" in control
+        assert (
+            "剛講評的是 C1 到 C7 時，<題庫>還沒用完：結束這一題的活動之後要接著開下一題，不要下課" in control
+        )
 
     def test_crat_teacher_judges_a_submission_in_any_discussion_step(self) -> None:
         """Phase 4 D-30: a wrong target arrived during C2 and TA kept the group discussing it."""
@@ -2131,3 +2165,207 @@ class TestLoaderRejectsAMalformedPack:
         """The install route takes this from an HTTP path parameter."""
         with pytest.raises(PackFileInvalid, match="not a valid pack key"):
             load_pack(pack_key, root=tmp_path)
+
+
+class TestCratLabTrialPrompts:
+    """CRAT lab trial fixes M6 (AC-13): one assertion per rule the 2026-11-10 trial
+    asked of the CRAT prompts. Spec: ``docs/tasks/2026-11-10-crat-lab-trial-fixes/spec.md``."""
+
+    @staticmethod
+    def _prompt(key: str) -> str:
+        return next(a for _, a in SHIPPED_AGENTS if a.key == key).system_prompt
+
+    def test_the_opening_is_short_and_questions_get_a_direct_answer(self) -> None:
+        prompt = self._prompt("ta-crat-teacher")
+        assert "用不超過三句話" in _section(prompt, "步驟A1")
+        assert "有人直接問你問題時（例如「這是題目嗎？」" in prompt
+        assert "有人問「這是題目嗎」" in _section(prompt, "步驟A2")
+
+    def test_the_demo_is_fixed_and_its_near_miss_fails_on_one_clue(self) -> None:
+        a2 = _section(self._prompt("ta-crat-teacher"), "步驟A2")
+        assert "示範題：線索字 日、法、英 → 目標字：文（日文、法文、英文）；語（日語、法語、英語）" in a2
+        assert "「法子」可以，但「英子」不是詞" in a2
+        assert "這種題目常常不只一個答案" in a2
+        assert "不要自己換題" in a2
+        bank = "\n".join(_bank_lines("ta-crat-teacher", "C"))
+        for char in ("日", "法", "英", "文", "語", "子"):
+            assert char not in bank, char
+
+    def test_the_teacher_talks_less(self) -> None:
+        prompt = self._prompt("ta-crat-teacher")
+        assert "每一輪發言的固定結構" not in prompt
+        assert "自由討論時一則最多兩句" in prompt
+        assert "不要每一則都把目前的候選字列一遍" in prompt
+        # Named once, in the rule that forbids saying it.
+        assert prompt.count("聯想路徑") == 1
+        assert "不要說「你的聯想路徑是什麼」" in prompt
+
+    def test_an_answer_with_its_three_words_goes_straight_to_confirmation(self) -> None:
+        prompt = self._prompt("ta-crat-teacher")
+        for step in ("步驟B1", "步驟C1"):
+            assert "有人提出一個字和它的三個詞，或兩位以上同學提出同一個字" in _section(prompt, step), step
+        c2 = _section(prompt, "步驟C2")
+        assert "三個詞都已經有人說出來時，不用再請大家一個一個驗證" in c2
+        assert "不要再把它拿出來重新討論" in c2
+
+    def test_each_round_is_its_own_activation_with_the_clues_as_brief(self) -> None:
+        prompt = self._prompt("ta-crat-teacher")
+        b1 = _section(prompt, "步驟B1")
+        assert "brief 只寫題號和三個線索字" in b1
+        assert "不要寫目標字或任何一個詞" in b1
+        assert "先用 end_activity 結束這一題的活動，再用 start_activity 開始下一題的活動" in prompt
+        assert "在同一輪呼叫它結束這一題的活動" in _section(prompt, "步驟E2")
+        assert "這一次活動的每一筆有效提交都要講到" in _section(prompt, "步驟E1")
+
+    def test_voting_is_mentioned_only_in_group_mode(self) -> None:
+        from contexts.activities.application import activity_context_provider as acp
+
+        d1 = _section(self._prompt("ta-crat-teacher"), "步驟D1")
+        group = next(line for line in d1.splitlines() if "投票選項" in line)
+        assert group.startswith("[Activity state]")
+        assert "group activity" in group
+        individual = next(line for line in d1.splitlines() if "individual activity" in line)
+        assert "不要提投票" in individual
+        # The mode words the prompt keys on are the ones the state block renders.
+        source = pathlib.Path(acp.__file__).read_text(encoding="utf-8")
+        assert '"individual activity: ' in source
+        assert '"group activity' in source
+
+    def test_the_submission_wake_matches_the_platform_wording(self) -> None:
+        from types import SimpleNamespace
+
+        from contexts.activities.application.platform_events import submission_notice
+        from contexts.agents.application.runtime.turn_engine import _ROOM_NOTICE_MARKER, _WAKE_REASONS
+
+        rules = _section(self._prompt("ta-crat-teacher"), "通用規則")
+        named: Any = SimpleNamespace(name="…")
+        emitted = submission_notice(named, in_window=7, in_round=9)
+        assert f"{_ROOM_NOTICE_MARKER} {emitted.replace('7', 'N').replace('9', 'M')}" in rules
+        assert f"You were woken by {_WAKE_REASONS['submission_received']}." in rules
+
+    def test_the_creator_is_answered_only_when_addressed_and_never_a_student(self) -> None:
+        prompt = self._prompt("ta-crat-teacher")
+        assert "系統指出的討論室建立者是帶班教師，不是學生。不要稱他為同學" in prompt
+        assert "或給流程上的指示（時間到、換下一題、再等一下、下課）時，回應他" in prompt
+        assert "不要把它算成哪位學生的想法" in prompt
+
+    def test_the_teacher_replies_in_the_participants_language(self) -> None:
+        assert "參與者用哪一種語言對你說話，就用那種語言回他" in self._prompt("ta-crat-teacher")
+
+    def test_the_teacher_reviews_the_peer_as_a_teammate(self) -> None:
+        review = _section(self._prompt("ta-crat-teacher"), "審閱同儕代理的回覆")
+        assert "SA 是小組的一員" in review
+        assert "不是<題庫>這一題列出的任何一個目標字 → 照原樣放行" in review
+        assert "而學生還沒有人提過 → 退回，不要修改" in review
+        assert "修改後的文字不能再提到你刪掉的內容" in review
+
+    def test_the_peer_knows_its_replies_are_reviewed(self) -> None:
+        prompt = self._prompt("sa-crat-peer")
+        assert "你的回覆會先經過審閱" in prompt
+        assert "照常提出你想到的候選字和想法" in prompt
+        assert "照同學看到的版本接著說" in prompt
+
+    def test_the_analyst_reads_the_revision_marker_and_message_ids(self) -> None:
+        import uuid
+
+        from contexts.agents.application.runtime import transcript as tx
+        from contexts.agents.application.runtime.turn_engine import _REVISED_BY_TEACHER_MARKER, TurnEngine
+
+        prompt = self._prompt("aa-crat-analyst")
+        assert f"`{_REVISED_BY_TEACHER_MARKER}`" in prompt
+        assert "不要算到 SA 頭上" in prompt
+        assert "`[message_id …]` 就是它的 id" in prompt
+        row = tx.HistoryMessage(
+            id=uuid.uuid4(), sender_id=uuid.uuid4(), role="agent", content="x", metadata={}, token_count=1
+        )
+        rendered = TurnEngine._provider_message(row, uuid.uuid4(), {}, {}, show_agent_message_ids=True)
+        assert rendered["content"].startswith(f"[message_id {row.id}] ")
+
+    def test_the_designer_drops_the_stale_rules(self) -> None:
+        prompt = self._prompt("da-crat-designer")
+        assert "平台目前沒有這類工具" not in prompt
+        assert "寫成由真人教師確認" not in prompt
+        assert "交給教師判斷是否也成立" not in prompt
+        assert "由教師代理自己逐一檢查那個字和三個線索字組成的詞" in prompt
+        assert "**同儕代理的回覆審閱**" in prompt
+        rules = _section(prompt, "提示詞規範")
+        numbers = [int(n) for n in re.findall(r"^(\d+)\. ", rules, re.MULTILINE)]
+        assert numbers == list(range(1, len(numbers) + 1))
+
+
+class TestCratFlexibilityGuidance:
+    """CRAT lab retrial (2026-11-26): the teacher agent only posed questions and checked
+    candidates. It now also teaches switching routes: ask for a second answer once,
+    hint in three graded layers when stuck, and model another route at the debrief."""
+
+    @staticmethod
+    def _prompt() -> str:
+        return next(a for _, a in SHIPPED_AGENTS if a.key == "ta-crat-teacher").system_prompt
+
+    def test_the_block_states_its_purpose_and_the_stuck_signals(self) -> None:
+        block = _section(self._prompt(), "引導思維彈性")
+        assert "一條路走不通時換一條路，不是快點找到答案" in block
+        for signal in ("大家都從同一個線索字出發", "大家卻還繞著它", "想不到", "冷場"):
+            assert signal in block, signal
+        assert "討論順利時不加" in block
+
+    def test_hints_go_from_a_question_to_a_method_to_a_direction_one_layer_at_a_time(self) -> None:
+        block = _section(self._prompt(), "引導思維彈性")
+        first, second, third = (block.index(f"第{n}層") for n in ("一", "二", "三"))
+        assert first < second < third
+        assert "一輪只給一層，同一層不重複說" in block
+        assert "學生提出新的候選字之後，下一次從第一層重來" in block
+        assert "換一個線索字當起點" in block[first:second]
+        assert "一次只給一個做法" in block[second:third]
+
+    def test_the_third_layer_keeps_the_answer_boundary(self) -> None:
+        third = _section(self._prompt(), "引導思維彈性").split("第三層")[1]
+        assert "不可以說出目標字、說出任何一個完整的詞，或用同音字、拆字暗示目標字" in third
+
+    def test_the_block_itself_leaks_no_bank_answer(self) -> None:
+        block = _section(self._prompt(), "引導思維彈性")
+        for secret in _bank_secrets():
+            if len(secret) > 1:
+                assert secret not in block, secret
+
+    def test_jargon_is_named_only_in_the_rule_that_forbids_it(self) -> None:
+        block = _section(self._prompt(), "引導思維彈性")
+        assert "不要用「彈性」「固著」「策略」這類沒解釋過的詞" in block
+        assert block.count("固著") == 1
+
+    def test_an_asked_how_to_think_is_answered_at_once(self) -> None:
+        assert "不用等冷場" in _section(self._prompt(), "引導思維彈性")
+
+    def test_the_cold_lines_of_the_discussion_step_defer_to_the_layers(self) -> None:
+        c1 = _section(self._prompt(), "步驟C1")
+        assert "出現<引導思維彈性>第 1 條寫的卡關訊號" in c1
+        assert "一輪只給一層" in c1
+
+    def test_the_group_is_asked_for_a_second_answer_once(self) -> None:
+        c2 = _section(self._prompt(), "步驟C2")
+        assert "往<主流程D>之前先邀請一次「再找一個」" in c2
+        assert "只在這一題只有一個驗證過的字、而且你還沒問過時才問" in c2
+        assert "大家說找不到或冷場，也繼續執行<主流程D>" in c2
+        # The rule against reopening an agreed answer stands.
+        assert "已同意的答案不要再把它拿出來重新討論" in c2
+
+    def test_two_verified_answers_are_not_forced_into_one_before_submitting(self) -> None:
+        d1 = _section(self._prompt(), "步驟D1")
+        assert "X 和 Y 都成立，這一題交哪一個都可以，由這一組選一個來提交" in d1
+        assert "請選定其中一個" not in self._prompt()
+
+    def test_the_debrief_models_a_route_the_group_did_not_take(self) -> None:
+        e1 = _section(self._prompt(), "步驟E1")
+        numbers = [int(n) for n in re.findall(r"^\s*(\d+)\. ", e1, re.MULTILINE)]
+        assert numbers[:4] == [1, 2, 3, 4]
+        step = next(line for line in e1.splitlines() if line.startswith("3. "))
+        assert "這一組這一題沒走過的路" in step
+        assert "只說這一組實際做過的事" in step
+
+    def test_the_designer_requires_the_guidance_in_teacher_drafts(self) -> None:
+        designer = next(a for _, a in SHIPPED_AGENTS if a.key == "da-crat-designer")
+        rules = _section(designer.system_prompt, "提示詞規範")
+        item = next(line for line in rules.splitlines() if line.startswith("11. "))
+        assert "引導思維彈性" in item
+        assert "再找一個" in item
+        assert "不說出目標字" in item

@@ -28,6 +28,11 @@ from contexts.activities.application.validators.registry import register_in_proc
 from contexts.activities.domain.errors import ValidatorConfigInvalid
 from contexts.activities.domain.fill_rule import count_filled
 from contexts.activities.domain.fill_rule import is_filled as _is_filled
+from contexts.activities.domain.game.turn_payload import (
+    GAME_TURN_VALIDATOR_ID,
+    turn_detail,
+    turn_payload_errors,
+)
 from contexts.activities.domain.models import (
     FILLED_FIELDS_SUB_SCORE,
     ActivityType,
@@ -37,6 +42,8 @@ from contexts.activities.domain.quote_fields import QUOTING_VALIDATOR_ID, quote_
 
 EXACT_MATCH_ID = "exact_match"
 _MISMATCH = "mismatch"
+
+_INVALID_TURN_PAYLOAD = "invalid_turn_payload"
 
 FILLED_COUNT_ID = "filled_count"
 _TOO_FEW_FILLED = "too_few_filled"
@@ -205,6 +212,28 @@ def validate_filled_count_coverage_against_schema(
         raise ValidatorConfigInvalid(error)
 
 
+def game_turn_scorer(payload: dict[str, Any], activity_type: ActivityType, *, db: Any) -> ValidationResult:
+    """Accept exactly the payload the game service builds for a committed turn.
+
+    The server writes these payloads, so a failure here is a bug and not a
+    participant mistake; it is a verdict rather than an exception so that the turn,
+    already committed in the game, still leaves its record. Nothing is copied from the
+    payload into ``sub_scores``. The ``detail`` is built from the validated counts and is
+    what an agent reads as the turn's digest in place of a payload dump.
+    """
+    errors = turn_payload_errors(payload)
+    if errors:
+        return ValidationResult(is_valid=False, error_class=_INVALID_TURN_PAYLOAD)
+    return ValidationResult(is_valid=True, detail=turn_detail(payload))
+
+
+def validate_game_turn_config(config: dict[str, Any]) -> None:
+    """``game_turn`` takes no configuration beyond naming itself."""
+    extra = sorted(set(config) - {"validator_id"})
+    if extra:
+        raise ValidatorConfigInvalid(f"game_turn validator takes no configuration, got {', '.join(extra)}")
+
+
 def register_first_party_validators() -> None:
     register_in_process_validator(
         EXACT_MATCH_ID,
@@ -229,6 +258,12 @@ def register_first_party_validators() -> None:
         config_validator=validate_filled_count_coverage_config,
         schema_config_validator=validate_filled_count_coverage_against_schema,
     )
+    register_in_process_validator(
+        GAME_TURN_VALIDATOR_ID,
+        game_turn_scorer,
+        title="Game turn",
+        config_validator=validate_game_turn_config,
+    )
 
 
 register_first_party_validators()
@@ -239,13 +274,16 @@ __all__ = [
     "FILLED_COUNT_COVERAGE_ID",
     "FILLED_COUNT_ID",
     "FILLED_FIELDS_KEY",
+    "GAME_TURN_VALIDATOR_ID",
     "exact_match_scorer",
     "filled_count_coverage_scorer",
     "filled_count_scorer",
+    "game_turn_scorer",
     "register_first_party_validators",
     "validate_exact_match_config",
     "validate_filled_count_against_schema",
     "validate_filled_count_config",
     "validate_filled_count_coverage_against_schema",
     "validate_filled_count_coverage_config",
+    "validate_game_turn_config",
 ]
