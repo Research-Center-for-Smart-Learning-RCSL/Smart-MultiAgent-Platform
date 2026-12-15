@@ -272,13 +272,14 @@ def _mover(stored: StoredGame) -> uuid.UUID:
     return stored.seats[stored.state.seat].subject_id
 
 
-def _legal_table(stored: StoredGame) -> list[list[int]]:
-    """The table plus one set the player to move can build from their own rack."""
+def _table_or_none(stored: StoredGame) -> list[list[int]] | None:
+    """The table plus one set the player to move can build from their own rack, if any."""
     state = stored.state
     lexicon = load_lexicon_pack(_FIXTURES, "fixture")
     rack = list(state.hands[state.seat])
     options = playable_entries(lexicon, state.rules, [state.tiles[t] for t in rack])
-    assert options
+    if not options:
+        return None
     free = list(rack)
     ids: list[int] = []
     for part in options[0].parts:
@@ -286,6 +287,12 @@ def _legal_table(stored: StoredGame) -> list[list[int]]:
         free.remove(tile)
         ids.append(tile)
     return [*[list(s) for s in state.table], ids]
+
+
+def _legal_table(stored: StoredGame) -> list[list[int]]:
+    table = _table_or_none(stored)
+    assert table is not None
+    return table
 
 
 def _shown_ids(body: dict[str, Any]) -> set[int]:
@@ -631,6 +638,58 @@ class TestWrite:
         read = await _call(sessionmaker, room.guest(_mover(stored)), "GET", room.url)
         assert read.status_code == 200
         assert read.json()["status"] == "finished"
+
+
+class TestAWholeRound:
+    """AC-17: three guests play a round from the first turn to its end through the routes."""
+
+    async def test_three_guests_play_until_the_game_ends_and_every_turn_is_recorded(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        movers: set[uuid.UUID] = set()
+        turns = 0
+        while turns < 80:
+            stored = await _stored(sessionmaker, room)
+            if not stored.state.active:
+                break
+            mover = room.guest(_mover(stored))
+            movers.add(mover.user_id)
+            version = stored.state.version
+            table = _table_or_none(stored)
+            if table is not None:
+                response = await _call(
+                    sessionmaker,
+                    mover,
+                    "POST",
+                    f"{room.url}/plays",
+                    {"base_version": version, "table": table},
+                )
+            else:
+                response = await _call(
+                    sessionmaker, mover, "POST", f"{room.url}/draws", {"base_version": version}
+                )
+            assert response.status_code == 200, response.text
+            assert response.json()["version"] == version + 1
+            turns += 1
+
+        final = await _stored(sessionmaker, room)
+        assert not final.state.active, "the round did not end within 80 turns"
+        assert final.state.end_reason is not None
+        assert final.state.end_reason.value in {"all_racks_empty", "stalled"}
+        assert movers == set(room.guests)
+        assert final.state.version == turns
+
+        moves = await _moves(sessionmaker, final.id)
+        assert len(moves) == turns
+        submissions = await _submissions(sessionmaker, room)
+        assert len(submissions) == turns
+        assert all(r.is_valid and r.validation_status == "validated" for r in submissions)
+        assert {r.producer_user_id for r in submissions} == set(room.guests)
+
+        for guest in room.guests:
+            read = await _call(sessionmaker, room.guest(guest), "GET", room.url)
+            assert read.status_code == 200
+            assert read.json()["status"] == "finished"
 
 
 class TestNothingPrivateLeaves:
