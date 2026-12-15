@@ -127,7 +127,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   const chatroomId = (): string => toValue(options.chatroomId)
 
   const query = useQuery({
-    queryKey: computed(() => activityKeys.game(chatroomId())),
+    queryKey: computed(() => activityKeys.game(chatroomId(), toValue(options.activationId))),
     queryFn: () => getActivityGame(chatroomId()),
     enabled: computed(() => toValue(options.activationId) !== null),
     // A missing game is an answer, not a blip worth retrying.
@@ -252,10 +252,12 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     errorKey.value = null
     badSetIndex.value = null
     refreshedNotice.value = false
+    // Taken before the request: the answer belongs to the round it was sent in.
+    const key = activityKeys.game(chatroomId(), toValue(options.activationId))
     try {
       const next = await request(game)
       ownWrite = true
-      queryClient.setQueryData(activityKeys.game(chatroomId()), next)
+      queryClient.setQueryData(key, next)
     } catch (err) {
       errorKey.value = gameErrorKey(err)
       const blame = err instanceof ApiError ? err.extra.set_index : undefined

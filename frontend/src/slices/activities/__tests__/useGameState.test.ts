@@ -110,6 +110,24 @@ describe('reading the game', () => {
   })
 })
 
+describe('a new round in the same room', () => {
+  it('reads the new round at once and never shows the finished one in its place', async () => {
+    getGameMock.mockResolvedValueOnce(
+      buildGameState({ game_id: 'g_old', activation_id: 'act_1', status: 'finished', end_reason: 'time_up' }),
+    )
+    const { game } = await mountComposable()
+    expect(game.state.value?.game_id).toBe('g_old')
+
+    getGameMock.mockResolvedValueOnce(buildGameState({ game_id: 'g_new', activation_id: 'act_2', version: 0 }))
+    activationRef.value = 'act_2'
+    await flushPromises()
+
+    expect(getGameMock).toHaveBeenCalledTimes(2)
+    expect(game.state.value?.game_id).toBe('g_new')
+    expect(game.myTurn.value).toBe(true)
+  })
+})
+
 describe('staying current', () => {
   it('re-reads when the room announces a newer version than the one held', async () => {
     const { store } = await mountComposable()
