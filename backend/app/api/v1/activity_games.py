@@ -17,7 +17,7 @@ import datetime as dt
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +37,10 @@ from shared_kernel.auth.ratelimit import check_raw
 from shared_kernel.db.session import db_session
 
 router = APIRouter(prefix="/api/chatrooms", tags=["activity-games"])
+
+# Every answer carries the caller's own rack, so no cache between the server and the
+# caller's screen may keep one to serve to someone else.
+_NO_STORE = "private, no-store"
 
 # Bounds on a proposed table, sized to the largest game the configuration allows
 # (10 seats of 12 tiles and a pile of 60 is 180 tiles) with room to spare, so an
@@ -178,6 +182,7 @@ async def _enforce_write_rate_limit(principal: Principal) -> None:
 
 @router.get("/{chatroom_id}/activity-game")
 async def get_activity_game(
+    response: Response,
     chatroom_id: uuid.UUID = Path(...),
     principal: Principal = Depends(current_principal),
     db: AsyncSession = Depends(db_session),
@@ -187,6 +192,7 @@ async def get_activity_game(
     Reading can persist turns that expired, so this commits, and tells the room when
     it did: every other client still holds the old version.
     """
+    response.headers["Cache-Control"] = _NO_STORE
     await _authorize(db, principal, chatroom_id, send=False)
     result = await ActivitiesFacade(db).read_game(
         chatroom_id=chatroom_id, viewer_subject_id=principal.user_id
@@ -200,11 +206,13 @@ async def get_activity_game(
 @router.post("/{chatroom_id}/activity-game/plays")
 async def play_activity_game(
     body: PlayIn,
+    response: Response,
     chatroom_id: uuid.UUID = Path(...),
     principal: Principal = Depends(current_principal),
     db: AsyncSession = Depends(db_session),
 ) -> GameStateOut:
     """Propose the next table. Accepted whole or refused whole, with the rule broken."""
+    response.headers["Cache-Control"] = _NO_STORE
     await _authorize(db, principal, chatroom_id, send=True)
     await _enforce_write_rate_limit(principal)
     view = await ActivitiesFacade(db).play_game(
@@ -221,11 +229,13 @@ async def play_activity_game(
 @router.post("/{chatroom_id}/activity-game/draws")
 async def draw_activity_game(
     body: DrawIn,
+    response: Response,
     chatroom_id: uuid.UUID = Path(...),
     principal: Principal = Depends(current_principal),
     db: AsyncSession = Depends(db_session),
 ) -> GameStateOut:
     """Take the top tile of the pile and end the turn; on an empty pile, pass."""
+    response.headers["Cache-Control"] = _NO_STORE
     await _authorize(db, principal, chatroom_id, send=True)
     await _enforce_write_rate_limit(principal)
     view = await ActivitiesFacade(db).draw_game(

@@ -54,7 +54,9 @@ def load_lexicon_pack(directory: Path, key: str) -> PackLexicon:
         raise LexiconInvalid(f"lexicon pack {key!r} is larger than {MAX_PACK_BYTES} bytes")
     try:
         raw = json.loads(path.read_bytes())
-    except (OSError, ValueError) as exc:
+    # RecursionError is what json raises for a pathologically nested file, which is
+    # damage to a pack like any other and must not surface as a 500.
+    except (OSError, ValueError, RecursionError) as exc:
         raise LexiconInvalid(f"lexicon pack {key!r} is not readable JSON") from exc
     return parse_lexicon_pack(raw)
 

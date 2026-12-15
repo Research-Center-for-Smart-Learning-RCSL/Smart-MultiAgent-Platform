@@ -320,6 +320,18 @@ class TestRead:
         )
         assert not _shown_ids(body) & others
 
+    async def test_no_answer_may_be_cached_since_each_holds_a_rack(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        mover = room.guest(_mover(stored))
+        read = await _call(sessionmaker, mover, "GET", room.url)
+        draw = await _call(sessionmaker, mover, "POST", f"{room.url}/draws", {"base_version": 0})
+        stale = await _call(sessionmaker, mover, "POST", f"{room.url}/draws", {"base_version": 0})
+        assert (read.status_code, draw.status_code) == (200, 200), (read.text, draw.text)
+        assert read.headers["cache-control"] == draw.headers["cache-control"] == "private, no-store"
+        assert stale.status_code == 409
+
     async def test_the_room_creator_sees_the_public_view_and_no_rack(
         self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
     ) -> None:

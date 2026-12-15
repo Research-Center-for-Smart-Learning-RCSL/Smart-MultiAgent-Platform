@@ -269,6 +269,13 @@ class TestPack:
         with pytest.raises(LexiconInvalid, match="larger"):
             load_lexicon_pack(tmp_path, "big")
 
+    def test_a_pack_nested_beyond_what_the_parser_survives_is_refused_not_crashed(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "deep.json").write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+        with pytest.raises(LexiconInvalid, match="not readable"):
+            load_lexicon_pack(tmp_path, "deep")
+
     def test_unreadable_json_is_refused(self, tmp_path: Path) -> None:
         (tmp_path / "bad.json").write_text("{not json", encoding="utf-8")
         with pytest.raises(LexiconInvalid, match="not readable"):
