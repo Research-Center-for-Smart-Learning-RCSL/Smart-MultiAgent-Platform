@@ -426,6 +426,9 @@ walked here.
   the bundle budget pass.
 - [ ] AC-17: Three guest participants complete a fixture game through the API in the classroom
   simulator or an end-to-end spec, and a manual run on staging with the real lexicon plays a round.
+  The first half is done as a database-tier test (`TestAWholeRound` in
+  `test_activity_game_routes_db.py`): three guests play a round through the routes to its end and
+  every turn is one valid submission in the mover's session. The staging run is open.
 
 ## 12. Test Plan
 
@@ -543,6 +546,31 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   the type yet while the panel is already fetching it, and gating on the type would have opened
   the board with no round.
 
+- D-15: The packs the shipped course names are built by a converter, `python -m smap.lexicon`,
+  which the design left as an operations step without naming a tool. It reads the research team's
+  derived tables, which stay outside the repository, and writes the two pack files; the command
+  is described in `docs/operations.md` section 7b.4. Three choices in it need the research team's
+  confirmation. Only the groups typed as the same component in another glyph form are equivalent
+  tiles, because the expert-annotation column of the variant table is empty and look-alike groups
+  would make wrong sets valid. The ear radical sits in two groups (邑 and 阜), which the lexicon
+  refuses because a tile can be in one class only, so the converter joins them and says so. The
+  word pack takes two-character, non-proper, common-character words at a frequency of at least
+  1e-6 from the word-frequency table, which is a provisional stand-in for a familiarity measure,
+  and the sensitive-word lists come in as files rather than being kept in the repository. With the
+  real tables this gives 3,903 components in 25 equivalence groups and 6,096 words once the team's
+  sensitive-word lists are applied.
+- D-16: The final audits of the whole task diff found no Critical or High finding. Four things
+  were fixed: the "a game cannot also declare group_config" rule moved into the shared shape gate
+  so an edit that omits `game_config` cannot skip it; the game query is keyed by the round, so a
+  finished round no longer stands in for the next one in the same room; the three game routes send
+  `Cache-Control: private, no-store` because each answer holds the caller's rack; and a deeply
+  nested pack is reported as an invalid pack instead of a 500.
+- D-17: A greedy simulation on the real packs (each player adds one set from their own rack, or
+  draws; no rearranging) deals and plays through 2 to 6 seats in under 25 ms per deal, and ends
+  stalled in every one of 240 games, with a median of 10 to 38 tiles left. This says only that the deal and
+  the engine work at production size and that clearing the table needs the rearranging and the
+  discussion the study is after; it is not a measure of winnability (FU-9).
+
 ## 16. Follow-ups
 
 - FU-1: a wake trigger for a stuck team, with a per-game claim and a counts-only notice.
@@ -557,3 +585,28 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   deals are, to calibrate rack size, pile size and the constraints without a paper pilot for every setting.
 - FU-10: a durable record of rejected plays (set, error code, seat), written outside the rolled-back
   request, so the research team can review lexicon gaps as the risk section intended.
+- FU-11: erasing a participant deletes their hand row (the hands table cascades from sessions), so
+  the seat numbers of a live or finished game shift: racks are saved to the wrong row and the export
+  names the wrong subject. A game must keep the seat and tombstone the person, which touches the
+  repository, the view, the room state, the export and the API schema; until then a hard delete of
+  a user who sat in a game is unsafe.
+- FU-12: a cold pack loads inside `play` while the activation and game locks are held, and the pack
+  cache is unbounded. The real packs parse in about 45 ms, so this matters only for a pack near the
+  32 MiB cap; warm the provider before locking or load single-flight, and cache the deal's index per
+  pack, if packs grow.
+- FU-13: quality notes from the final audit that do not change behaviour: the directory provider is a
+  filesystem adapter in `application/`; `_record_turns` returns silently when the type is missing;
+  `StoredMove`, `list_moves`, `GameService.view`, `playable_entries`, `partition_exists`, `canSubmit`
+  and two frontend types are reachable only from tests; `rules` crosses the view as a bare dict;
+  `record_game_turn` repeats the insert sequence of `_record`; `activation_service` imports the game
+  service inside a function on a wrong reason; `useGameState` and `GameBoard` are large; the
+  facade grows to 76 methods and `ChatroomView` to 2,191 lines; the expiry timer can re-arm after
+  unmount; the three new tables sit after `__all__`. `partition_exists` is exponential on a real pack
+  and is a test oracle only.
+- FU-14: security hardening from the final audit: strip `game_config` tuning from the type list for
+  members who are not the project owner; check the seat before taking the row locks so an unseated
+  member cannot queue behind them; carry the game id in a move so a stale tab from the previous round
+  cannot send tile ids at the next one; state in the route that reading may commit.
+- FU-15: `test_activity_type_revisions_db.py` depends on the order in which validators register, so
+  it fails in some orderings of a full database-tier run; it predates this task and CI's single
+  process run hides it.
