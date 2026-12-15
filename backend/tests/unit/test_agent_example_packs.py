@@ -871,12 +871,14 @@ _CRAT_ANSWER = re.compile(r"^(.)（(..)、(..)、(..)）$")
 
 
 def _crat_answers(targets: str) -> list[tuple[str, tuple[str, str, str]]]:
-    answers = []
+    answers: list[tuple[str, tuple[str, str, str]]] = []
     for part in targets.split("；"):
         m = _CRAT_ANSWER.match(part)
         assert m, part
-        answers.append((m.group(1), m.group(2, 3, 4)))
+        answers.append((m.group(1), (m.group(2), m.group(3), m.group(4))))
     return answers
+
+
 _CHAR_ROUND = re.compile(r"^K(\d+)\. 部件：(.+?) ?→ 參考字：(.+)$")
 _OBJECT_ROUND = re.compile(r"^O(\d+)\. (.+?) → 參考用途：(.+)$")
 
