@@ -7,6 +7,7 @@ server's own reader loads and the deck generator can deal from.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Collection
 from pathlib import Path
 
@@ -274,6 +275,24 @@ class TestWordsCommand:
         texts = {e.text for e in load_lexicon_pack(out, "words").entries(TileUnit.CHARACTER)}
         assert "天空" not in texts
         assert not {"氣球", "地球"} & texts
+
+    def test_the_pack_is_readable_by_the_user_the_container_runs_as(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        files = _write_words_inputs(tmp_path)
+        modes: list[int] = []
+        real_chmod = os.chmod
+
+        def _record(path: str | Path, mode: int) -> None:
+            modes.append(mode)
+            real_chmod(path, mode)
+
+        monkeypatch.setattr(os, "chmod", _record)
+
+        result = runner.invoke(app, _words_args(files, tmp_path / "packs"))
+
+        assert result.exit_code == 0, result.output
+        assert modes == [0o644]
 
     def test_a_key_that_could_leave_the_directory_is_refused_and_writes_nothing(self, tmp_path: Path) -> None:
         files = _write_words_inputs(tmp_path)

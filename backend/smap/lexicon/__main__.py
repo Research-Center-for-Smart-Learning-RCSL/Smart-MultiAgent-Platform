@@ -64,6 +64,9 @@ def _write(out_dir: Path, key: str, pack: dict[str, object]) -> Path:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(pack, ensure_ascii=False, separators=(",", ":")))
+        # mkstemp makes the file owner-only, and the container that reads the mount runs
+        # as another user. A pack is not secret (docs/operations.md 7b.4).
+        os.chmod(tmp, 0o644)
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
