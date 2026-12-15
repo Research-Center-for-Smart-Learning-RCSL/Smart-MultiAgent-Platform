@@ -614,6 +614,37 @@ the replacement while its recorded lexicon version stays the one it was dealt un
 pack between rounds. Replace the file atomically (write to a temporary name in the same directory,
 then rename) so that no request reads a half-written pack.
 
+### 7b.4 Building packs from the research tables
+
+`python -m smap.lexicon` (run from `backend/`) builds the two packs the shipped course names from
+the research team's derived tables, which stay outside the repository. `components` reads the pair
+table and the glyph-variant table and writes `components.json`; `words` reads the simplified
+dictionary, the word-frequency table and the common-character table and writes `words.json`. Both
+take `--out-dir`, the directory that is mounted as the lexicon directory, and `--key` when a game
+type names a different pack.
+
+The component pack holds the characters the pair table decomposes into two components. Only the
+variant groups typed as the same component in another glyph form (for example the person radical
+written 人 or 亻) become equivalent tiles; groups of look-alike but different components are left
+out, because treating them as equal would accept wrong sets. The research table names the ear
+radical in two groups, one for 邑 and one for 阜, and a tile can belong to one class only, so the
+converter joins overlapping groups and prints a note when it does. The research team should
+confirm that join. The word pack keeps two-character dictionary words that are not proper nouns or
+spelling variants, whose characters are both in the common set, and whose frequency is at least
+`--min-frequency` (default 1e-6). Words and characters to withhold from participants are passed as
+`--exclude-words` and `--exclude-chars`, one entry per line; the lists belong to the research team
+and are not kept in the repository.
+
+Every pack is parsed by the server's own reader before it is written, so a pack that the command
+accepts is one a game can load, and the file is written through a temporary name and a rename. Its
+`version` is derived from the content, so rebuilding from unchanged tables gives the same version.
+The pair table covers two-component characters only, so a game type with `min_set_size` 3 on
+components has no entries to deal from.
+
+Packs are one directory for the whole deployment: any project owner can name any key in a game
+type, and whether a start succeeds reveals whether that key exists. Keep nothing in a pack that
+must be confidential between projects.
+
 ---
 
 ## 8. Runbooks (selected high-impact scenarios)
