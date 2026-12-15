@@ -38,7 +38,6 @@ from contexts.activities.application.validators.registry import (
 from contexts.activities.application.validators.schema import validate_schema_wellformed
 from contexts.activities.domain.errors import ActivitiesError, PayloadSchemaInvalid, ValidatorConfigInvalid
 from contexts.activities.domain.game import assert_game_type_shape, parse_game_config
-from contexts.activities.domain.game.errors import GameConfigInvalid
 from contexts.activities.domain.group_consent import validate_group_config
 from contexts.activities.domain.models import TIME_LIMIT_MINUTES_RANGE, ValidatorKind
 
@@ -267,8 +266,6 @@ def _parse_game_config(
     if value is None:
         return None
     try:
-        if group_config is not None:
-            raise GameConfigInvalid("a game type cannot also declare group_config")
         config = parse_game_config(value).to_dict()
         assert_game_type_shape(
             config,
@@ -276,6 +273,7 @@ def _parse_game_config(
             validator_kind=validator_kind,
             validator_config=validator_config,
             creativity_scoring=None,
+            group_config=group_config,
         )
     except ActivitiesError as exc:
         raise _fail(source, f"{where}.game_config", str(exc)) from exc

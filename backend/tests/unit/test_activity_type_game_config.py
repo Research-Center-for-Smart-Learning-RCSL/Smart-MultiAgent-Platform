@@ -213,6 +213,13 @@ class TestGameTypeShape:
             )
         svc._repo.update.assert_not_awaited()
 
+    async def test_an_edit_cannot_make_a_game_type_a_group_type(self) -> None:
+        existing = _make_type(game_config=_STORED)
+        svc = _wire(existing)
+        with pytest.raises(GameConfigInvalid, match="group_config"):
+            await _update(svc, existing, group_config={"consent": {"numerator": 1, "denominator": 2}})
+        svc._repo.update.assert_not_awaited()
+
     async def test_an_edit_cannot_turn_a_worksheet_into_a_game_without_the_shape(self) -> None:
         existing = _make_type(
             payload_schema={"type": "object", "properties": {}},

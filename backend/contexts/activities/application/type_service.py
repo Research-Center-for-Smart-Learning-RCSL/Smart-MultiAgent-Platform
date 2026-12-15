@@ -31,7 +31,6 @@ from contexts.activities.domain.errors import (
     ValidatorConfigInvalid,
 )
 from contexts.activities.domain.game import assert_game_type_shape, parse_game_config
-from contexts.activities.domain.game.errors import GameConfigInvalid
 from contexts.activities.domain.group_consent import validate_group_config
 from contexts.activities.domain.models import ActivityType, ActivityTypeScope, Keep, ValidatorKind
 from contexts.activities.infrastructure.repositories.activation_repo import ActivationRepository
@@ -71,9 +70,7 @@ def _normalize_creativity_scoring(
     return validate_creativity_scoring(raw)
 
 
-def _normalize_game_config(
-    raw: dict[str, Any] | None, *, group_config: dict[str, Any] | None
-) -> dict[str, Any] | None:
+def _normalize_game_config(raw: dict[str, Any] | None) -> dict[str, Any] | None:
     """The game gate both write paths run ([R30.50]).
 
     Returns the canonical stored form, so resubmitting a stored config is not an
@@ -81,8 +78,6 @@ def _normalize_game_config(
     """
     if raw is None:
         return None
-    if group_config is not None:
-        raise GameConfigInvalid("a game type cannot also declare group_config")
     return parse_game_config(raw).to_dict()
 
 
@@ -138,13 +133,14 @@ class ActivityTypeService:
         self._validate_validator_config(validator_kind, validator_config, payload_schema=payload_schema)
         _assert_group_config(group_config)
         creativity_scoring = _normalize_creativity_scoring(creativity_scoring, scope=scope)
-        game_config = _normalize_game_config(game_config, group_config=group_config)
+        game_config = _normalize_game_config(game_config)
         assert_game_type_shape(
             game_config,
             payload_schema=payload_schema,
             validator_kind=validator_kind,
             validator_config=validator_config,
             creativity_scoring=creativity_scoring,
+            group_config=group_config,
         )
         # [R30.30] first gate: reject a violating type at authoring time so the
         # activation-time gate seldom has to fire in front of a class.
@@ -269,11 +265,7 @@ class ActivityTypeService:
             if isinstance(creativity_scoring, Keep)
             else _normalize_creativity_scoring(creativity_scoring, scope=existing.scope)
         )
-        game = (
-            existing.game_config
-            if isinstance(game_config, Keep)
-            else _normalize_game_config(game_config, group_config=group_config)
-        )
+        game = existing.game_config if isinstance(game_config, Keep) else _normalize_game_config(game_config)
         behavioral_changed = (
             payload_schema != existing.payload_schema
             or validator_kind != existing.validator_kind
@@ -292,6 +284,7 @@ class ActivityTypeService:
                 validator_kind=validator_kind,
                 validator_config=validator_config,
                 creativity_scoring=scoring,
+                group_config=group_config,
             )
             if await self._activation_repo.list_active_for_type(type_id):
                 raise ActivityTypeActive(str(type_id))

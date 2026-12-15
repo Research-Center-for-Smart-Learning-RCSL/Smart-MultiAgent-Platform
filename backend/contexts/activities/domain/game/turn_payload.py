@@ -94,6 +94,7 @@ def assert_game_type_shape(
     validator_kind: ValidatorKind,
     validator_config: dict[str, Any],
     creativity_scoring: dict[str, Any] | None,
+    group_config: dict[str, Any] | None,
 ) -> None:
     """A game type records its turns through the ``game_turn`` validator and nothing else.
 
@@ -105,6 +106,8 @@ def assert_game_type_shape(
     """
     if game_config is None:
         return
+    if group_config is not None:
+        raise GameConfigInvalid("a game type cannot also declare group_config")
     if payload_schema != GAME_TURN_PAYLOAD_SCHEMA:
         raise GameConfigInvalid("a game type must use the fixed game turn payload schema")
     if validator_kind is not ValidatorKind.IN_PROCESS or validator_config.get("validator_id") != (
