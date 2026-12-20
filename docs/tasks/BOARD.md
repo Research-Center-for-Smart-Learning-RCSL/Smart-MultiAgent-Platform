@@ -16,7 +16,9 @@ until 2026-11-01 is frozen in `archive/board-history-to-2026-11.md`.
 
 ## Ready now
 
-None.
+| Dossier | Type | Status | Title |
+|---|---|---|---|
+| [`2026-12-20-chinese-rummy-phase2-rules-and-board`](2026-12-20-chinese-rummy-phase2-rules-and-board/spec.md) | feature | approved | Chinese Rummy phase 2: fixed deals, revised rules and a readable board |
 
 ## Blocked
 
