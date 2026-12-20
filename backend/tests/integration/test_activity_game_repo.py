@@ -670,14 +670,31 @@ class TestPhase2Records:
                 Move(kind=MoveKind.DRAW, seat=i % 3, turn=i + 1, automatic=False, penalty=i == 1)
                 for i in range(4)
             ]
+            # A penalty on an empty pile is a pass; it counts as a penalty, as in the export.
+            moves += [
+                Move(kind=MoveKind.PASS, seat=1, turn=5, automatic=False, penalty=True),
+                Move(kind=MoveKind.PASS, seat=2, turn=6, automatic=False),
+            ]
             await repo.append_moves(stored.id, 1, moves)
             await session.commit()
         async with sessionmaker() as session:
             repo = GameRepository(session)
-            recent = await repo.recent_moves(stored.id, limit=3)
+            recent = await repo.recent_moves(stored.id, limit=5)
             counts = await repo.move_counts(stored.id)
-        assert [(m.n, m.penalty) for m in recent] == [(2, True), (3, False), (4, False)]
-        assert (counts.draws, counts.penalties, counts.plays, counts.refused) == (3, 1, 0, 0)
+        assert [(m.n, m.penalty) for m in recent] == [
+            (2, True),
+            (3, False),
+            (4, False),
+            (5, True),
+            (6, False),
+        ]
+        assert (counts.draws, counts.passes, counts.penalties, counts.plays, counts.refused) == (
+            3,
+            1,
+            2,
+            0,
+            0,
+        )
 
     async def test_refused_plays_are_numbered_counted_and_cascade(
         self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table

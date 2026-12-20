@@ -138,7 +138,7 @@ export function moveWithinSet(s: Staging, index: number, from: number, to: numbe
 export type TileUnit = 'component' | 'character'
 
 /** A set's identity as the engine compares it: a component set is unordered, a word is not. */
-function setKey(set: readonly number[], unit: TileUnit): string {
+export function setKey(set: readonly number[], unit: TileUnit): string {
   return (unit === 'component' ? [...set].sort((a, b) => a - b) : [...set]).join(',')
 }
 
@@ -155,12 +155,13 @@ export function playedFromRack(s: Staging): number {
   return s.sets.reduce((total, set) => total + set.filter((id) => mine.has(id)).length, 0)
 }
 
-/** Whether the staged table differs from the one the server holds. */
-export function isChanged(s: Staging, serverTable: readonly (readonly number[])[]): boolean {
+/** Whether the staged table differs from the one the server holds. Set order never
+ *  matters; tile order matters within a word, as it does on the server. */
+export function isChanged(s: Staging, serverTable: readonly (readonly number[])[], unit: TileUnit): boolean {
   if (s.loose.length > 0 || s.rack.length !== s.mine.length) return true
   const key = (sets: readonly (readonly number[])[]): string =>
     sets
-      .map((set) => [...set].sort((a, b) => a - b).join(','))
+      .map((set) => setKey(set, unit))
       .sort()
       .join('|')
   return key(s.sets) !== key(serverTable)

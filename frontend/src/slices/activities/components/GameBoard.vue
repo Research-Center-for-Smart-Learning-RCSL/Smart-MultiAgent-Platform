@@ -13,6 +13,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { XMarkIcon } from '@heroicons/vue/24/outline'
 import { SButton, SLoadingSpinner } from '@shared/ui'
+import { setKey } from '../composables/gameStaging'
 import { useGameState } from '../composables/useGameState'
 import GameHelp from './GameHelp.vue'
 import GameMoveLog from './GameMoveLog.vue'
@@ -114,10 +115,6 @@ const namesBySeat = computed<Record<number, string>>(() =>
 
 const unit = computed(() => state.value?.rules.unit ?? 'component')
 
-function setKey(ids: readonly number[]): string {
-  return (unit.value === 'component' ? [...ids].sort((a, b) => a - b) : [...ids]).join(',')
-}
-
 /** What each committed set forms, keyed as the engine compares sets. A staged set
  *  shows a form only while it is still exactly a committed set, so arranging never
  *  reveals whether a new set is valid. */
@@ -125,7 +122,7 @@ const committedForms = computed(() => {
   const current = state.value
   const forms = new Map<string, readonly string[]>()
   current?.table.forEach((set, index) => {
-    forms.set(setKey(set.map((tile) => tile.id)), current.table_forms[index] ?? [])
+    forms.set(setKey(set.map((tile) => tile.id), current.rules.unit), current.table_forms[index] ?? [])
   })
   return forms
 })
@@ -309,7 +306,7 @@ function tileLabel(id: number): string {
             :key="`${index}:${ids.join(',')}`"
             :index="index"
             :tiles="setTiles(ids)"
-            :forms="committedForms.get(setKey(ids)) ?? null"
+            :forms="committedForms.get(setKey(ids, unit)) ?? null"
             :selected="selected"
             :editable="game.canArrange.value"
             :reorderable="unit === 'character'"

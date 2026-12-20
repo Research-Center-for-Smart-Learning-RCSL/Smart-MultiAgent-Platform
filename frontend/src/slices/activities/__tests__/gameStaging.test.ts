@@ -170,10 +170,16 @@ describe('what a play needs', () => {
 
   it('tells a changed table from the server’s regardless of order', () => {
     const fresh = stage(TABLE, RACK)
-    expect(isChanged(fresh, TABLE)).toBe(false)
-    expect(isChanged(stage([[12, 10, 11], [21, 20]].reverse(), RACK), TABLE)).toBe(false)
-    expect(isChanged(addSelectedToSet(selectAll(fresh, 1), 1), TABLE)).toBe(true)
-    expect(isChanged(takeApart(fresh, 0), TABLE)).toBe(true)
+    expect(isChanged(fresh, TABLE, 'component')).toBe(false)
+    expect(isChanged(stage([[12, 10, 11], [21, 20]].reverse(), RACK), TABLE, 'component')).toBe(false)
+    expect(isChanged(addSelectedToSet(selectAll(fresh, 1), 1), TABLE, 'component')).toBe(true)
+    expect(isChanged(takeApart(fresh, 0), TABLE, 'component')).toBe(true)
+  })
+
+  it('reads a reordered word as a change, and reordered parts of a character as none', () => {
+    const swapped = moveWithinSet(stage(TABLE, RACK), 1, 0, 1)
+    expect(isChanged(swapped, TABLE, 'character')).toBe(true)
+    expect(isChanged(swapped, TABLE, 'component')).toBe(false)
   })
 })
 

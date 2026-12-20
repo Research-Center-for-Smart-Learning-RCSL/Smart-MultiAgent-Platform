@@ -30,6 +30,7 @@ import secrets
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,6 +96,22 @@ class PlayResult:
     rejection: GameRuleError | None
 
 
+class StagingStore(Protocol):
+    """Where the arrangement of the player on turn is kept; best-effort ([R30.56])."""
+
+    async def put(self, game_id: uuid.UUID, staging: StoredStaging, *, turn_seconds: int) -> bool: ...
+
+    async def get(self, game_id: uuid.UUID) -> StoredStaging | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class StagingPublished:
+    """A stored arrangement the room can now be told about."""
+
+    activation_id: uuid.UUID
+    version: int
+
+
 class GameService:
     def __init__(
         self,
@@ -102,7 +119,7 @@ class GameService:
         *,
         lexicons: LexiconProvider | None = None,
         deals: DealSetProvider | None = None,
-        staging: GameStagingStore | None = None,
+        staging: StagingStore | None = None,
         roster_source: Callable[[uuid.UUID], Awaitable[frozenset[uuid.UUID] | None]] | None = None,
     ) -> None:
         self._db = db
@@ -113,7 +130,7 @@ class GameService:
         self._submissions = SubmissionService(db, activation_repo=self._activations)
         self._lexicons = lexicons or SHARED_LEXICONS
         self._deals = deals or SHARED_DEALS
-        self._staging = staging or GameStagingStore()
+        self._staging: StagingStore = staging or GameStagingStore()
         self._roster_source = roster_source or PlatformActivityEvents(db).connected_participants
 
     async def start_for_activation(
@@ -260,8 +277,9 @@ class GameService:
         base_version: int,
         sets: Sequence[Sequence[int]],
         loose: Sequence[int],
-    ) -> tuple[uuid.UUID, int]:
-        """Store what the player on turn is arranging; ``(activation id, version)``.
+    ) -> StagingPublished | None:
+        """Store what the player on turn is arranging; ``None`` when the store failed,
+        so the room is not told to re-read an arrangement that is not there.
 
         Writes nothing to the database. A turn whose clock has run out is over even
         before the next read resolves it, so staging for it is refused rather than
@@ -278,7 +296,7 @@ class GameService:
         if state.active and self._clock_has_run(state, activation, now()):
             raise GameNotYourTurn
         check_staging(state, seat=seat, base_version=base_version, sets=sets, loose=loose)
-        await self._staging.put(
+        written = await self._staging.put(
             stored.id,
             StoredStaging(
                 version=state.version,
@@ -288,7 +306,7 @@ class GameService:
             ),
             turn_seconds=state.rules.turn_seconds,
         )
-        return stored.activation_id, state.version
+        return StagingPublished(stored.activation_id, state.version) if written else None
 
     async def draw(self, *, chatroom_id: uuid.UUID, subject_id: uuid.UUID, base_version: int) -> GameView:
         activation, stored = await self._lock_current(chatroom_id)
@@ -445,4 +463,4 @@ class GameService:
         return replace(stored, state=state)
 
 
-__all__ = ["RECENT_MOVES", "GameService", "PlayResult"]
+__all__ = ["RECENT_MOVES", "GameService", "PlayResult", "StagingPublished", "StagingStore"]

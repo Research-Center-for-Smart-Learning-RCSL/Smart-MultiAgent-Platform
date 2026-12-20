@@ -316,7 +316,7 @@ class GameRepository:
                 sa.select(
                     sa.func.count().filter(_MOVES.c.kind == "play"),
                     sa.func.count().filter(sa.and_(_MOVES.c.kind == "draw", sa.not_(_MOVES.c.penalty))),
-                    sa.func.count().filter(_MOVES.c.kind == "pass"),
+                    sa.func.count().filter(sa.and_(_MOVES.c.kind == "pass", sa.not_(_MOVES.c.penalty))),
                     sa.func.count().filter(_MOVES.c.automatic),
                     sa.func.count().filter(_MOVES.c.penalty),
                 ).where(_MOVES.c.game_id == game_id)

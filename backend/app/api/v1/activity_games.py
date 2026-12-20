@@ -381,14 +381,15 @@ async def put_activity_game_staging(
     """Show the room the arrangement the caller is building on their turn ([R30.56])."""
     await _authorize(db, principal, chatroom_id, send=True)
     await _enforce_write_rate_limit(principal, bucket="activity-game-staging", max_count=_STAGING_PER_WINDOW)
-    activation_id, version = await ActivitiesFacade(db).put_game_staging(
+    published = await ActivitiesFacade(db).put_game_staging(
         chatroom_id=chatroom_id,
         subject_id=principal.user_id,
         base_version=body.base_version,
         sets=body.sets,
         loose=body.loose,
     )
-    await dispatch_game_staged(chatroom_id, activation_id, version)
+    if published is not None:
+        await dispatch_game_staged(chatroom_id, published.activation_id, published.version)
     return Response(status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": _NO_STORE})
 
 

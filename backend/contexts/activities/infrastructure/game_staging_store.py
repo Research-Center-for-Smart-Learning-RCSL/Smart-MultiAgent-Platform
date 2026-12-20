@@ -75,12 +75,6 @@ class GameStagingStore:
             return None
         return _parse(raw)
 
-    async def clear(self, game_id: uuid.UUID) -> None:
-        try:
-            await self._client().delete(_key(game_id))
-        except Exception:
-            logger.warning("game staging clear failed for game %s", game_id, exc_info=True)
-
 
 def _parse(raw: str) -> StoredStaging | None:
     """``None`` for anything this module did not write; the reader then shows none."""

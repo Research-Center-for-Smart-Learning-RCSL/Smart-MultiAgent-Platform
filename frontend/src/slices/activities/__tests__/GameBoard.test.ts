@@ -461,6 +461,7 @@ describe('phase 2 board parts ([R30.56])', () => {
     await v.get('[data-testid="game-move-right"]').trigger('click')
     const faces = v.get('[data-testid="game-set"]').findAll('button.game-tile').map((b) => b.text())
     expect(faces).toEqual(['電', '腦'])
+    expect(v.get('[data-testid="game-reset"]').attributes('disabled')).toBeUndefined()
   })
 })
 

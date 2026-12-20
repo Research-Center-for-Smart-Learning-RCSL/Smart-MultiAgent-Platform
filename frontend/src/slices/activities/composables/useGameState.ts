@@ -85,6 +85,9 @@ export function gameErrorKey(err: unknown): string {
 const TICK_MS = 1000
 /** Quiet time before an arrangement is shown to the room: tiles move in bursts. */
 export const STAGING_DEBOUNCE_MS = 600
+/** At most one re-read per this window for another player's staging, however
+ *  often it arrives: every watcher re-reads, so the room's load scales with it. */
+export const STAGED_REREAD_MS = 1000
 /** While a turn reads as expired but the server has not moved on, ask again, since
  *  this client's clock may be ahead of the server's. */
 const EXPIRY_RETRY_MS = 3000
@@ -177,13 +180,21 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
       if (tick !== previous) void reload()
     },
   )
+  let stagedReread: ReturnType<typeof setTimeout> | undefined
   watch(
     () => store.getGameSignal(chatroomId()).stagedTick,
     (tick, previous) => {
       // The player on turn already holds their own arrangement.
-      if (tick !== previous && !myTurn.value) void reload()
+      if (tick === previous || myTurn.value || stagedReread !== undefined) return
+      void reload()
+      stagedReread = setTimeout(() => {
+        stagedReread = undefined
+        // Staging that arrived inside the window is read once, at its end.
+        if (store.getGameSignal(chatroomId()).stagedTick !== tick && !myTurn.value) void reload()
+      }, STAGED_REREAD_MS)
     },
   )
+  onScopeDispose(() => clearTimeout(stagedReread))
 
   // ---- the arrangement being built -----------------------------------------
   const staging = ref<Staging | null>(null)
@@ -223,7 +234,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
         !ownWrite &&
         before &&
         game &&
-        isChanged(before, game.table.map((set) => set.map((tile) => tile.id)))
+        isChanged(before, game.table.map((set) => set.map((tile) => tile.id)), game.rules.unit)
       ) {
         refreshedNotice.value = true
       }
@@ -266,7 +277,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   })
   const changed = computed(() => {
     const game = state.value
-    return !!staging.value && !!game && isChanged(staging.value, game.table.map((set) => set.map((tile) => tile.id)))
+    return !!staging.value && !!game && isChanged(staging.value, serverTable.value, unit.value)
   })
   const canPlay = computed(() => canArrange.value && !!staging.value && hint.value === null)
 

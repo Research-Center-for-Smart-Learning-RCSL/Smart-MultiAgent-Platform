@@ -17,9 +17,17 @@ from typing import Annotated
 import typer
 
 from contexts.activities.domain.game import PackLexicon
-from contexts.activities.domain.game.config import LEXICON_KEY
+from contexts.activities.domain.game.config import (
+    LEXICON_KEY,
+    MAX_DISMANTLES_CEILING,
+    PILE_SIZE_RANGE,
+    RACK_SIZE_RANGE,
+)
 from contexts.activities.domain.game.deals import DealSpec, parse_deal_set
+from contexts.activities.domain.game.errors import DealSetInvalid, DealUnavailable
+from contexts.activities.domain.game.model import MIN_SET_SIZE_RANGE
 from contexts.activities.domain.game.solver import SolveResult
+from contexts.activities.infrastructure.deal_set_file import deal_set_path, load_deal_set
 from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack, parse_lexicon_pack
 
 from . import build, deals
@@ -151,11 +159,19 @@ def deals_generate_cmd(
     lexicon: Annotated[str, typer.Option("--lexicon", help="Pack key the deals are dealt from.")],
     key: Annotated[str, typer.Option("--key", help="Deal set key, the `deal_set` value of a game type.")],
     unit: Annotated[str, typer.Option("--unit", help="component or character")] = "component",
-    min_set_size: Annotated[int, typer.Option("--min-set-size", min=2, max=6)] = 2,
-    per_turn: Annotated[int, typer.Option("--max-dismantles-per-turn", min=1, max=99)] = 2,
+    min_set_size: Annotated[
+        int, typer.Option("--min-set-size", min=MIN_SET_SIZE_RANGE[0], max=MIN_SET_SIZE_RANGE[1])
+    ] = 2,
+    per_turn: Annotated[
+        int, typer.Option("--max-dismantles-per-turn", min=1, max=MAX_DISMANTLES_CEILING)
+    ] = 2,
     seats: Annotated[int, typer.Option("--seats", min=2, max=6)] = 3,
-    rack_size: Annotated[int, typer.Option("--rack-size", min=1, max=30)] = 8,
-    pile_size: Annotated[int, typer.Option("--pile-size", min=0, max=60)] = 6,
+    rack_size: Annotated[
+        int, typer.Option("--rack-size", min=RACK_SIZE_RANGE[0], max=RACK_SIZE_RANGE[1])
+    ] = 8,
+    pile_size: Annotated[
+        int, typer.Option("--pile-size", min=PILE_SIZE_RANGE[0], max=PILE_SIZE_RANGE[1])
+    ] = 6,
     count: Annotated[int, typer.Option("--count", min=1, max=1000, help="Deals to keep.")] = 20,
     tries: Annotated[int, typer.Option("--tries", min=1, help="Candidates to try at most.")] = 200,
     first_seed: Annotated[int, typer.Option("--first-seed", min=0)] = 0,
@@ -204,8 +220,11 @@ def deals_verify_cmd(
     budget: Annotated[int, typer.Option("--budget", min=1)] = 200_000,
 ) -> None:
     """Check a deal set against the pack now on disk and solve every deal again."""
-    path = lexicon_dir / "deals" / f"{_checked_key(key)}.json"
-    deal_set = parse_deal_set(json.loads(path.read_text(encoding="utf-8")))
+    try:
+        deal_set = load_deal_set(lexicon_dir, _checked_key(key))
+    except (DealUnavailable, DealSetInvalid) as exc:
+        typer.echo(f"deal set {key}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     pack = _pack(lexicon_dir, deal_set.lexicon)
     failed = 0
     if pack.version != deal_set.lexicon_version:
@@ -239,7 +258,7 @@ def _pack(lexicon_dir: Path, key: str) -> PackLexicon:
 def _write_deal_set(lexicon_dir: Path, key: str, data: dict[str, object]) -> Path:
     # The server's own reader decides what a valid set is, as for packs.
     parse_deal_set(data)
-    return _write_json(lexicon_dir / "deals" / f"{_checked_key(key)}.json", data)
+    return _write_json(deal_set_path(lexicon_dir, _checked_key(key)), data)
 
 
 if __name__ == "__main__":

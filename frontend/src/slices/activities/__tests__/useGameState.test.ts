@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@shared/errors'
 import { buildGameState, renderView } from '../../../../tests/utils'
 import { useActivitiesStore } from '../stores/activities'
-import { gameErrorKey, STAGING_DEBOUNCE_MS, useGameState, type UseGameState } from '../composables/useGameState'
+import { gameErrorKey, STAGED_REREAD_MS, STAGING_DEBOUNCE_MS, useGameState, type UseGameState } from '../composables/useGameState'
 
 const getGameMock = vi.hoisted(() => vi.fn())
 const playMock = vi.hoisted(() => vi.fn())
@@ -390,6 +390,23 @@ describe('showing the room the arrangement ([R30.56])', () => {
     player.store.applyGameStaged(ROOM, { activationId: 'act_1', version: 3 })
     await flushPromises()
     expect(getGameMock).not.toHaveBeenCalled()
+  })
+
+  it('reads a burst of staging at most once per window, and the last of it at the end', async () => {
+    vi.useFakeTimers()
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    const { store } = await mountComposable()
+    getGameMock.mockClear()
+    for (let i = 0; i < 5; i += 1) {
+      store.applyGameStaged(ROOM, { activationId: 'act_1', version: 3 })
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(getGameMock).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(STAGED_REREAD_MS)
+    expect(getGameMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(STAGED_REREAD_MS * 3)
+    expect(getGameMock).toHaveBeenCalledTimes(2)
   })
 
   it('shows another player’s staging, never the viewer’s own echo', async () => {

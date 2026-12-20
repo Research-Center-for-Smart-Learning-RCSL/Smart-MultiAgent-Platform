@@ -529,6 +529,23 @@ class TestDealsCommand:
         assert result.exit_code == 1
         assert not (lexicon_dir / "deals").exists()
 
+    def test_verify_reports_a_missing_set_without_a_traceback(self, tmp_path: Path) -> None:
+        lexicon_dir = self._pack_dir(tmp_path)
+        result = CliRunner().invoke(
+            app, ["deals", "verify", "--lexicon-dir", str(lexicon_dir), "--key", "absent"]
+        )
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "not available" in result.output
+
+    @pytest.mark.parametrize(("option", "value"), [("--min-set-size", "5"), ("--rack-size", "2")])
+    def test_options_outside_the_game_limits_are_refused_up_front(
+        self, tmp_path: Path, option: str, value: str
+    ) -> None:
+        result = self._generate(self._pack_dir(tmp_path), option, value)
+        assert result.exit_code == 2, result.output
+        assert not (tmp_path / "deals").exists()
+
     def test_a_key_that_could_leave_the_directory_is_refused(self, tmp_path: Path) -> None:
         lexicon_dir = self._pack_dir(tmp_path)
         result = CliRunner().invoke(

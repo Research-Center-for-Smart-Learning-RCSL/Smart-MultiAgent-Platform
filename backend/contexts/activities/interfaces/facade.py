@@ -23,7 +23,7 @@ from contexts.activities.application.example_service import (
     InstallReport,
     PlatformExample,
 )
-from contexts.activities.application.game_service import GameService, PlayResult
+from contexts.activities.application.game_service import GameService, PlayResult, StagingPublished
 from contexts.activities.application.game_view import (
     GameRead,
     GameView,
@@ -844,8 +844,8 @@ class ActivitiesFacade:
         base_version: int,
         sets: Sequence[Sequence[int]],
         loose: Sequence[int],
-    ) -> tuple[uuid.UUID, int]:
-        """Show the room what the player on turn is arranging; ``(activation id, version)``."""
+    ) -> StagingPublished | None:
+        """Show the room what the player on turn is arranging; ``None`` when it could not be kept."""
         return await self._games.put_staging(
             chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version, sets=sets, loose=loose
         )

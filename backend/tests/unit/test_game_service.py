@@ -189,7 +189,7 @@ class _Repo:
         return MoveCounts(
             plays=sum(m.kind.value == "play" for m in kinds),
             draws=sum(m.kind.value == "draw" and not m.penalty for m in kinds),
-            passes=sum(m.kind.value == "pass" for m in kinds),
+            passes=sum(m.kind.value == "pass" and not m.penalty for m in kinds),
             automatic=sum(m.automatic for m in kinds),
             penalties=sum(m.penalty for m in kinds),
             refused=len(self.attempts),
@@ -257,7 +257,7 @@ class _World:
         self.service = GameService(
             AsyncMock(),
             lexicons=_Lexicons(lexicon),
-            staging=self.staging,  # type: ignore[arg-type]
+            staging=self.staging,
             roster_source=roster_source,
         )
         self.service._repo = self.repo  # type: ignore[assignment]
@@ -802,7 +802,7 @@ class TestRefusedPlay:
 
 
 class TestStaging:
-    async def _stage(self, world: _World, subject: uuid.UUID, **over: Any) -> tuple[uuid.UUID, int]:
+    async def _stage(self, world: _World, subject: uuid.UUID, **over: Any) -> gs.StagingPublished | None:
         game = world.repo.game
         assert game is not None
         args: dict[str, Any] = {
@@ -819,7 +819,7 @@ class TestStaging:
         game = world.repo.game
         assert game is not None
         tile = game.state.hands[game.state.seat][0]
-        assert await self._stage(world, _mover(world)) == (world.activation.id, 0)
+        assert await self._stage(world, _mover(world)) == gs.StagingPublished(world.activation.id, 0)
         reader = next(p.subject_id for p in game.seats if p.subject_id != _mover(world))
         with patch.object(gs, "now", return_value=_T0):
             view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=reader)
@@ -842,6 +842,15 @@ class TestStaging:
         with pytest.raises(GameNotParticipant):
             await self._stage(world, uuid.UUID(int=999))
         assert world.staging.stored == {}
+
+    async def test_a_failed_store_tells_the_room_nothing(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+
+        async def _down(game_id: uuid.UUID, staging: StoredStaging, *, turn_seconds: int) -> bool:
+            return False
+
+        with patch.object(world.staging, "put", new=_down):
+            assert await self._stage(world, _mover(world)) is None
 
     async def test_a_turn_whose_clock_ran_out_cannot_be_staged(self, lexicon: PackLexicon) -> None:
         world = await _started(lexicon, 3)

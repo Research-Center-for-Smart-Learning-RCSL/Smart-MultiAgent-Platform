@@ -9,7 +9,7 @@ rules it was not checked with.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -210,10 +210,6 @@ def _values(raw: Any, where: str, *, allow_empty: bool) -> tuple[str, ...]:
     return tuple(values)
 
 
-def deal_values(spec: DealSpec) -> Sequence[str]:
-    return [value for rack in spec.racks for value in rack] + list(spec.pile)
-
-
 __all__ = [
     "DEAL_SET_FORMAT",
     "DealRules",
@@ -221,7 +217,6 @@ __all__ = [
     "DealSpec",
     "deal_rules_of",
     "deal_set_to_dict",
-    "deal_values",
     "parse_deal_set",
     "select_deal",
 ]

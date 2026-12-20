@@ -18,7 +18,7 @@ MAX_SET_SIZE = 6
 MIN_SEATS = 2
 MAX_SEATS = 10
 
-_MIN_SET_SIZE_RANGE = (2, 4)
+MIN_SET_SIZE_RANGE = (2, 4)
 _MAX_TURN_SECONDS = 3600
 
 
@@ -65,7 +65,7 @@ class Rules:
     max_dismantles_per_turn: int | None = None
 
     def __post_init__(self) -> None:
-        low, high = _MIN_SET_SIZE_RANGE
+        low, high = MIN_SET_SIZE_RANGE
         if not low <= self.min_set_size <= high:
             raise GameConfigInvalid(f"min_set_size must be between {low} and {high}")
         if self.max_dismantles is not None and self.max_dismantles < 1:
