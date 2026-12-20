@@ -645,6 +645,39 @@ Packs are one directory for the whole deployment: any project owner can name any
 type, and whether a start succeeds reveals whether that key exists. Keep nothing in a pack that
 must be confidential between projects.
 
+### 7b.5 Fixed deals
+
+A game type may name a fixed deal with `deal_set` and `deal` in its `game_config`, so that every
+group of a study meets the same tiles. A deal set is a JSON file in the `deals` subdirectory of the
+lexicon directory, named `<deal_set>.json`, and is cached and replaced like a pack (section 7b.3).
+It records the pack key and version it was verified against, the rules it was verified under (tile
+unit, minimum set size and per-turn limit on sets taken apart) and, for each deal, its id, one rack
+per seat and the pile order. A start is refused, with the reason shown to the facilitator, when the
+deal set or the deal is missing, when the pack or its version has changed since the deals were
+verified, when the type's rules differ from the deal set's, when the type also sets the round-wide
+`max_dismantles`, or when the number of connected participants differs from the deal's seats.
+Rebuilding a pack therefore requires regenerating its deal sets.
+
+`python -m smap.lexicon deals generate` (run from `backend/`) draws candidate deals from a pack and
+keeps only those the solver proves winnable within the per-turn limit and not winnable without
+rearranging the table, so every kept deal needs the flexibility the study measures. It takes
+`--lexicon-dir`, `--lexicon` (the pack key), `--key` (the deal set key), the rules (`--unit`,
+`--min-set-size`, `--max-dismantles-per-turn`), the shape (`--seats`, `--rack-size`,
+`--pile-size`), `--count` deals to keep out of at most `--tries` candidates, and `--budget`, the
+solver nodes allowed per verdict. A candidate the solver cannot decide within the budget is
+skipped, not kept. The command writes nothing and exits with status 1 when no candidate is kept.
+`python -m smap.lexicon deals verify --lexicon-dir <dir> --key <deal_set>` re-checks every deal
+against the current pack and exits with status 1 on any failure; run it after replacing a pack.
+The research team picks the deal each type names from the generated set. Like packs, deal sets
+are shared by the whole deployment: any project owner can name any deal set in a game type and
+see its racks by playing it, so deal contents are not confidential between projects.
+
+Generation is slow and runs offline. Measured on the packs of 2026-12-20 with three seats, a rack
+of eight and a pile of six, the component pack kept 10 of 21 candidates in about 15 minutes at a
+budget of 50,000 nodes, and the word pack kept 3 of 60 in about 11 minutes at 20,000 nodes. Almost
+every other candidate was one the solver could not decide within the budget, so a word deal set
+needs many more tries per kept deal.
+
 ---
 
 ## 8. Runbooks (selected high-impact scenarios)

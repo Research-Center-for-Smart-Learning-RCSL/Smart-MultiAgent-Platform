@@ -671,6 +671,18 @@ class TestShippedGameCourse:
         }
         assert packs == {"components", "words"}
 
+    def test_phase2_rules_long_turns_a_per_turn_limit_and_a_fixed_deal(self) -> None:
+        """AC-11 of docs/tasks/2026-12-20-chinese-rummy-phase2-rules-and-board."""
+        for activity_type in load_course("chinese-rummy").activity_types:
+            config = activity_type.game_config
+            assert config is not None
+            assert config["turn_seconds"] == 180
+            assert config["max_dismantles_per_turn"] == 2
+            # A deal is verified against the per-turn limit only; a round-wide one is refused with it.
+            assert config["max_dismantles"] is None
+            assert config["deal_set"] == config["lexicon"]
+            assert str(config["deal"]).startswith(f"{config['deal_set']}-3p-")
+
 
 class TestLoaderAndGameTypes:
     def _load_broken(self, tmp_path: Path, mutate: Any) -> str:

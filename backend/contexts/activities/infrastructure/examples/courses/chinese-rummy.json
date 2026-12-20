@@ -57,11 +57,13 @@
       "game_config": {
         "unit": "component",
         "min_set_size": 2,
-        "max_dismantles": 2,
-        "turn_seconds": 90,
+        "max_dismantles_per_turn": 2,
+        "turn_seconds": 180,
         "rack_size": 8,
         "pile_size": 6,
-        "lexicon": "components"
+        "lexicon": "components",
+        "deal_set": "components",
+        "deal": "components-3p-0"
       }
     },
     {
@@ -118,11 +120,13 @@
       "game_config": {
         "unit": "character",
         "min_set_size": 2,
-        "max_dismantles": 2,
-        "turn_seconds": 90,
+        "max_dismantles_per_turn": 2,
+        "turn_seconds": 180,
         "rack_size": 8,
         "pile_size": 6,
-        "lexicon": "words"
+        "lexicon": "words",
+        "deal_set": "words",
+        "deal": "words-3p-5"
       }
     }
   ]
