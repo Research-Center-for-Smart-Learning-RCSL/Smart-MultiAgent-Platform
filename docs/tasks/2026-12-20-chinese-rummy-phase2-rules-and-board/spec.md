@@ -466,6 +466,18 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   to send a play that takes apart more sets than the per-turn limit, as a hint like the others.
 - **D-7, the deal tool is documented as `docs/operations.md` 7b.5,** a new subsection after the pack
   tooling of 7b.4, rather than inside 7b.4.
+- **D-8, review round of 2026-12-20.** Four independent reviews of the task diff led to these
+  changes. The board summary and `game_summary.csv` count committed turns (plays, draws, passes and
+  penalties) rather than the turn in progress, which overstated a round ended by time or by the
+  facilitator by one. Export seats are indexed by seat number, so an erased player reads unknown
+  without shifting later seats. Views built under the game row lock skip the Redis staging read. A
+  type may not name a deal together with `max_dismantles` (refused at registration, not only at
+  start). The deal parser range-checks its rules and requires the solver's verdict record on each
+  deal, and `deals generate` refuses to overwrite an existing set without `--replace`. The
+  frontend keeps a player's own arrangement through same-version re-reads, re-arms the staging
+  throttle, resets the upload key on a new round and keeps focus while reordering a word. No
+  set-too-large hint was added: a set over the engine's maximum cannot be in any pack, and the
+  maximum is not part of the public rules.
 
 ## 16. Follow-ups
 
@@ -488,3 +500,12 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   through the facade; predates this task.
 - **FU-7, a flaky frontend test.** `AgentToolsView.test.ts` (CodeMirror lint diagnostic) failed once
   under the full local suite and passes alone.
+- **FU-8, a game does not record the deal set version.** A game row and the export name `deal_set`
+  and `deal` only. `deals generate --replace` or a hand edit can change a deal's racks under the same
+  id, and nothing distinguishes the groups that played before from those after. Storing the set's
+  `version` on `activity_games` (a migration) and exporting it would pin it.
+- **FU-9, a late staging write can hide the next player's arrangement.** `put_staging` reads the game
+  without a lock and the Redis key has no compare-and-set, so a PUT delayed past its own player's
+  commit can overwrite the next player's staging with a stale version, which the reader then hides
+  until their next change. The window is one request's latency; a version-guarded write (Lua or
+  WATCH) would close it.
