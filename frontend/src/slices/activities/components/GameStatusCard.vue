@@ -19,6 +19,11 @@ const dismantleLine = computed(() =>
     ? null
     : t('activities.game.ruleDismantleLimit', { max: props.rules.max_dismantles }),
 )
+const perTurnLine = computed(() =>
+  props.rules.max_dismantles_per_turn == null
+    ? null
+    : t('activities.game.ruleDismantlePerTurn', { max: props.rules.max_dismantles_per_turn }),
+)
 </script>
 
 <template>
@@ -30,6 +35,9 @@ const dismantleLine = computed(() =>
       <li>{{ props.rules.unit === 'component' ? t('activities.game.unitComponent') : t('activities.game.unitCharacter') }}</li>
       <li>{{ t('activities.game.ruleMinSet', { n: props.rules.min_set_size }) }}</li>
       <li>{{ t('activities.game.ruleTurnSeconds', { seconds: props.rules.turn_seconds }) }}</li>
+      <li v-if="perTurnLine">
+        {{ perTurnLine }}
+      </li>
       <li v-if="dismantleLine">
         {{ dismantleLine }}
       </li>

@@ -13,11 +13,13 @@ import {
   canSubmit,
   clearSelection,
   isChanged,
+  moveWithinSet,
   newSetFromSelected,
   playedFromRack,
   returnSelected,
   stage,
   takeApart,
+  takenApart,
   toggleSelected,
   toProposal,
   type Staging,
@@ -172,6 +174,37 @@ describe('what a play needs', () => {
     expect(isChanged(stage([[12, 10, 11], [21, 20]].reverse(), RACK), TABLE)).toBe(false)
     expect(isChanged(addSelectedToSet(selectAll(fresh, 1), 1), TABLE)).toBe(true)
     expect(isChanged(takeApart(fresh, 0), TABLE)).toBe(true)
+  })
+})
+
+describe('phase 2: reordering and the per-turn limit', () => {
+  it('moves a tile within one set and leaves the others alone', () => {
+    const s = moveWithinSet(stage(TABLE, RACK), 0, 0, 2)
+    expect(s.sets).toEqual([[11, 12, 10], [20, 21]])
+    expect(moveWithinSet(s, 0, 0, 9)).toBe(s)
+    expect(moveWithinSet(s, 5, 0, 1)).toBe(s)
+  })
+
+  it('counts a set taken apart once, however its tiles were moved', () => {
+    const fresh = stage(TABLE, RACK)
+    expect(takenApart(fresh, TABLE, 'component')).toBe(0)
+    const extended = addSelectedToSet(selectAll(fresh, 1), 1)
+    expect(takenApart(extended, TABLE, 'component')).toBe(1)
+    const both = addSelectedToSet(selectAll(takeApart(fresh, 1), 20, 21, 1), 0)
+    expect(takenApart(both, TABLE, 'component')).toBe(2)
+  })
+
+  it('reads a reordered word as taken apart and a reordered component set as not', () => {
+    const swapped = moveWithinSet(stage(TABLE, RACK), 1, 0, 1)
+    expect(takenApart(swapped, TABLE, 'component')).toBe(0)
+    expect(takenApart(swapped, TABLE, 'character')).toBe(1)
+  })
+
+  it('names the per-turn limit last, only when one is set', () => {
+    const ok = addSelectedToSet(selectAll(stage(TABLE, RACK), 1), 1)
+    expect(blocker(ok, { minSetSize: 2, maxTakenApart: 1, takenApart: 1 })).toBeNull()
+    expect(blocker(ok, { minSetSize: 2, maxTakenApart: 0, takenApart: 1 })).toBe('dismantle-limit')
+    expect(blocker(ok, { minSetSize: 2, maxTakenApart: null, takenApart: 9 })).toBeNull()
   })
 })
 

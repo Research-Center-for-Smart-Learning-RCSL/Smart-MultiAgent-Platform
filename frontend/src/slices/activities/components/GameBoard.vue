@@ -14,6 +14,10 @@ import { useI18n } from 'vue-i18n'
 import { XMarkIcon } from '@heroicons/vue/24/outline'
 import { SButton, SLoadingSpinner } from '@shared/ui'
 import { useGameState } from '../composables/useGameState'
+import GameHelp from './GameHelp.vue'
+import GameMoveLog from './GameMoveLog.vue'
+import GameSetRow, { type SetTile } from './GameSetRow.vue'
+import GameSummary from './GameSummary.vue'
 import GameTileButton from './GameTileButton.vue'
 
 const props = withDefaults(
@@ -83,8 +87,62 @@ const hintLine = computed(() => {
       return t('activities.game.blocker.nothingPlayed')
     case 'set-too-small':
       return t('activities.game.blocker.setTooSmall', { n: state.value?.rules.min_set_size ?? 2 })
+    case 'dismantle-limit':
+      return t('activities.game.blocker.dismantleLimit', { max: game.maxTakenApart.value ?? 0 })
     default:
       return null
+  }
+})
+
+const takenApartLine = computed(() => {
+  const max = game.maxTakenApart.value
+  if (max == null || !game.myTurn.value) return null
+  return t('activities.game.takenApartThisTurn', { used: game.takenApartCount.value, max })
+})
+
+/** Rule broken by the play that just cost this viewer's turn. */
+const REFUSED_KEYS = new Set(['invalidSet', 'setTooSmall', 'setTooLarge', 'dismantleLimit'])
+const refusedLine = computed(() => {
+  const key = game.errorKey.value
+  if (!game.penalised.value || !key) return null
+  return t(`activities.game.refused.${REFUSED_KEYS.has(key) ? key : 'generic'}`)
+})
+
+const namesBySeat = computed<Record<number, string>>(() =>
+  Object.fromEntries((state.value?.seats ?? []).map((s) => [s.seat, seatName(s.seat, s.subject_id)])),
+)
+
+const unit = computed(() => state.value?.rules.unit ?? 'component')
+
+function setKey(ids: readonly number[]): string {
+  return (unit.value === 'component' ? [...ids].sort((a, b) => a - b) : [...ids]).join(',')
+}
+
+/** What each committed set forms, keyed as the engine compares sets. A staged set
+ *  shows a form only while it is still exactly a committed set, so arranging never
+ *  reveals whether a new set is valid. */
+const committedForms = computed(() => {
+  const current = state.value
+  const forms = new Map<string, readonly string[]>()
+  current?.table.forEach((set, index) => {
+    forms.set(setKey(set.map((tile) => tile.id)), current.table_forms[index] ?? [])
+  })
+  return forms
+})
+
+function setTiles(ids: readonly number[]): SetTile[] {
+  return ids.map((id) => ({ id, face: face(id) }))
+}
+
+const othersStaging = computed(() => {
+  const staged = game.othersStaging.value
+  const current = state.value
+  if (!staged || !current) return null
+  const holder = current.seats.find((s) => s.seat === staged.seat)
+  return {
+    name: holder ? seatName(holder.seat, holder.subject_id) : t('activities.game.playerFallback', { n: staged.seat + 1 }),
+    sets: staged.sets.map((set) => set.map((tile) => ({ id: tile.id, face: tile.value }))),
+    loose: staged.loose,
   }
 })
 
@@ -93,10 +151,6 @@ const finishedLine = computed(() => {
   if (!current || current.status !== 'finished') return null
   return t(`activities.game.finished.${current.end_reason ?? 'ended'}`)
 })
-
-function setLabel(index: number, ids: readonly number[]): string {
-  return t('activities.game.setContents', { n: index + 1, faces: ids.map(face).join(' ') })
-}
 
 function tileLabel(id: number): string {
   return t('activities.game.selectTile', { face: face(id) })
@@ -202,8 +256,22 @@ function tileLabel(id: number): string {
         {{ t('activities.game.watching') }}
       </p>
 
+      <GameSummary
+        v-if="state.summary"
+        :summary="state.summary"
+      />
+      <GameHelp :rules="state.rules" />
+
       <p
-        v-if="game.errorKey.value"
+        v-if="refusedLine"
+        class="game-board__error"
+        role="alert"
+        data-testid="game-refused"
+      >
+        {{ refusedLine }}
+      </p>
+      <p
+        v-else-if="game.errorKey.value"
         class="game-board__error"
         role="alert"
         data-testid="game-error"
@@ -236,67 +304,66 @@ function tileLabel(id: number): string {
           v-if="game.staging.value"
           class="game-board__sets"
         >
-          <li
+          <GameSetRow
             v-for="(ids, index) in game.staging.value.sets"
             :key="`${index}:${ids.join(',')}`"
-            class="game-board__set"
-            :class="{ 'game-board__set--bad': game.badSetIndex.value === index }"
-            :aria-label="setLabel(index, ids)"
-            data-testid="game-set"
-          >
-            <div class="game-board__tiles">
-              <GameTileButton
-                v-for="id in ids"
-                :key="id"
-                :face="face(id)"
-                :label="tileLabel(id)"
-                :selected="selected.has(id)"
-                :disabled="!game.canArrange.value"
-                @toggle="game.select(id)"
-              />
-            </div>
-            <div
-              v-if="game.canArrange.value"
-              class="game-board__set-actions"
-            >
-              <SButton
-                size="sm"
-                :disabled="nothingSelected"
-                data-testid="game-add-to-set"
-                @click="game.addToSet(index)"
-              >
-                {{ t('activities.game.addToSet') }}
-              </SButton>
-              <SButton
-                size="sm"
-                variant="ghost"
-                data-testid="game-take-apart"
-                @click="game.takeApartSet(index)"
-              >
-                {{ t('activities.game.takeApart') }}
-              </SButton>
-            </div>
-          </li>
+            :index="index"
+            :tiles="setTiles(ids)"
+            :forms="committedForms.get(setKey(ids)) ?? null"
+            :selected="selected"
+            :editable="game.canArrange.value"
+            :reorderable="unit === 'character'"
+            :bad="game.badSetIndex.value === index"
+            :can-add="!nothingSelected"
+            @toggle="game.select($event)"
+            @add="game.addToSet(index)"
+            @take-apart="game.takeApartSet(index)"
+            @move="(from, to) => game.moveInSet(index, from, to)"
+          />
         </ul>
         <ul
           v-else
           class="game-board__sets"
         >
-          <li
+          <GameSetRow
             v-for="(tiles, index) in state.table"
             :key="index"
-            class="game-board__set"
-            :aria-label="setLabel(index, tiles.map((tile) => tile.id))"
-          >
-            <div class="game-board__tiles">
-              <span
-                v-for="tile in tiles"
-                :key="tile.id"
-                class="game-board__plain-tile"
-              >{{ tile.value }}</span>
-            </div>
-          </li>
+            :index="index"
+            :tiles="tiles.map((tile) => ({ id: tile.id, face: tile.value }))"
+            :forms="state.table_forms[index] ?? null"
+          />
         </ul>
+      </section>
+
+      <!-- The arrangement the player on turn is building, read only: not yet played,
+           so nothing here says whether it is valid. -->
+      <section
+        v-if="othersStaging"
+        class="game-board__zone game-board__zone--staged"
+        data-testid="game-others-staging"
+      >
+        <h3 class="game-board__zone-title">
+          {{ t('activities.game.othersStaging', { name: othersStaging.name }) }}
+        </h3>
+        <ul class="game-board__sets">
+          <GameSetRow
+            v-for="(tiles, index) in othersStaging.sets"
+            :key="index"
+            :index="index"
+            :tiles="tiles"
+          />
+        </ul>
+        <div
+          v-if="othersStaging.loose.length > 0"
+          class="game-board__tiles"
+        >
+          <span class="game-board__empty">{{ t('activities.game.othersLoose') }}</span>
+          <span
+            v-for="tile in othersStaging.loose"
+            :key="tile.id"
+            class="game-board__plain-tile"
+          >{{ tile.value }}</span>
+        </div>
       </section>
 
       <!-- Table tiles taken out of a set that have not been placed again. -->
@@ -403,6 +470,20 @@ function tileLabel(id: number): string {
       >
         {{ hintLine }}
       </p>
+      <p
+        v-if="takenApartLine"
+        class="game-board__hint"
+        data-testid="game-taken-apart"
+      >
+        {{ takenApartLine }}
+      </p>
+      <p
+        v-if="game.myTurn.value"
+        class="game-board__penalty-warning"
+        data-testid="game-penalty-warning"
+      >
+        {{ t('activities.game.penaltyWarning') }}
+      </p>
 
       <!-- Who holds how many tiles: counts only. -->
       <section class="game-board__zone">
@@ -421,6 +502,12 @@ function tileLabel(id: number): string {
           </li>
         </ul>
       </section>
+
+      <GameMoveLog
+        :moves="state.recent_moves"
+        :names="namesBySeat"
+        :unit="state.rules.unit"
+      />
     </div>
   </section>
 </template>
@@ -506,6 +593,16 @@ function tileLabel(id: number): string {
   font-size: var(--font-size-sm);
   color: var(--color-muted);
 }
+.game-board__penalty-warning {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-warning-on);
+}
+.game-board__zone--staged {
+  padding: var(--space-2);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+}
 .game-board__error {
   margin: 0;
   font-size: var(--font-size-sm);
@@ -536,29 +633,9 @@ function tileLabel(id: number): string {
   flex-direction: column;
   gap: var(--space-2);
 }
-.game-board__set {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-/* The set the server blamed is marked by a heavier border as well as a colour. */
-.game-board__set--bad {
-  border: 2px solid var(--color-danger);
-  background: var(--color-danger-tint);
-}
 .game-board__tiles {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
-}
-.game-board__set-actions {
-  display: flex;
   gap: var(--space-1);
 }
 .game-board__plain-tile {

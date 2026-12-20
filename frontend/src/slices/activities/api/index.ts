@@ -308,6 +308,20 @@ export async function playActivityGame(
   })
 }
 
+/** Show the room what this player is arranging on their turn. Best-effort: the
+ *  next change sends it again, so a failure is not worth telling the player. */
+export async function putActivityGameStaging(
+  chatroomId: string,
+  baseVersion: number,
+  sets: number[][],
+  loose: number[],
+): Promise<void> {
+  await ActivityGamesService.putActivityGameStagingApiChatroomsChatroomIdActivityGameStagingPut({
+    chatroomId,
+    requestBody: { base_version: baseVersion, sets, loose },
+  })
+}
+
 export async function drawActivityGame(
   chatroomId: string,
   baseVersion: number,

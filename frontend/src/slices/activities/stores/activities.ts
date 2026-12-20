@@ -56,10 +56,13 @@ export interface GameSignal {
   activationId: string | null
   seenVersion: number
   refreshTick: number
+  /** Bumped when the player on turn changes their staged arrangement, which does
+   *  not change the version, so the version alone cannot say to re-read. */
+  stagedTick: number
 }
 
 function emptyGameSignal(): GameSignal {
-  return { activationId: null, seenVersion: 0, refreshTick: 0 }
+  return { activationId: null, seenVersion: 0, refreshTick: 0, stagedTick: 0 }
 }
 
 function emptyProposalRoom(): ProposalRoomState {
@@ -269,6 +272,19 @@ export const useActivitiesStore = defineStore('activities', () => {
     if (ev.version > game.seenVersion) game.seenVersion = ev.version
   }
 
+  /** WS `activity.game.staged`: ids and a version, like an update. Staging for an
+   *  older version than one already heard of is stale and asks for nothing. */
+  function applyGameStaged(roomId: string, ev: { activationId: string; version: number }): void {
+    const game = ensureGame(roomId)
+    if (game.activationId !== ev.activationId) {
+      game.activationId = ev.activationId
+      game.seenVersion = ev.version
+    } else if (ev.version < game.seenVersion) {
+      return
+    }
+    game.stagedTick += 1
+  }
+
   /** Ask the board to re-read: used on a socket reconnect, where a frame
    *  published during the gap is gone for good. */
   function requestGameRefresh(roomId: string): void {
@@ -316,6 +332,7 @@ export const useActivitiesStore = defineStore('activities', () => {
     getProposalRoom,
     clearProposals,
     applyGameUpdated,
+    applyGameStaged,
     requestGameRefresh,
     getGameSignal,
     resetRoom,

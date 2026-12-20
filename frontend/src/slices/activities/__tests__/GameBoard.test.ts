@@ -15,10 +15,12 @@ import GameBoard from '../components/GameBoard.vue'
 const getGameMock = vi.hoisted(() => vi.fn())
 const playMock = vi.hoisted(() => vi.fn())
 const drawMock = vi.hoisted(() => vi.fn())
+const putStagingMock = vi.hoisted(() => vi.fn())
 vi.mock('../api', () => ({
   getActivityGame: getGameMock,
   playActivityGame: playMock,
   drawActivityGame: drawMock,
+  putActivityGameStaging: putStagingMock,
 }))
 
 const ROOM = 'c1'
@@ -63,6 +65,7 @@ afterEach(() => {
   getGameMock.mockReset()
   playMock.mockReset()
   drawMock.mockReset()
+  putStagingMock.mockReset()
 })
 
 describe('what a seated player sees', () => {
@@ -273,7 +276,7 @@ describe('when the server says no', () => {
     await flushPromises()
 
     expect(w.get('[data-testid="game-error"]').text()).toBe('That set is not a word. Rearrange it and try again.')
-    expect(w.get('[data-testid="game-set"]').classes()).toContain('game-board__set--bad')
+    expect(w.get('[data-testid="game-set"]').classes()).toContain('game-set--bad')
     expect(w.get('[data-testid="game-set"]').findAll('button.game-tile')).toHaveLength(3)
   })
 
@@ -305,7 +308,7 @@ describe('someone with no seat', () => {
     expect(w.find('[data-testid="game-rack"]').exists()).toBe(false)
     expect(w.find('[data-testid="game-play"]').exists()).toBe(false)
     expect(w.findAll('button.game-tile')).toHaveLength(0)
-    expect(w.findAll('.game-board__plain-tile')).toHaveLength(2)
+    expect(w.findAll('.game-set__plain-tile')).toHaveLength(2)
   })
 })
 
@@ -350,6 +353,114 @@ describe('loading and failure', () => {
     await flushPromises()
 
     expect(w.find('[data-testid="game-turn"]').exists()).toBe(true)
+  })
+})
+
+describe('phase 2 board parts ([R30.56])', () => {
+  const word = (id: number, value: string) => ({ id, value })
+
+  it('names what a committed set forms, and drops it once the set is rearranged', async () => {
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-set-forms"]').text()).toBe('Forms 林')
+
+    await rackTile(w, 'Tile 木').trigger('click')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+
+    expect(w.find('[data-testid="game-set-forms"]').exists()).toBe(false)
+  })
+
+  it('lists recent moves newest first, with a penalty told apart and no drawn tile', async () => {
+    getGameMock.mockResolvedValue(
+      buildGameState({
+        recent_moves: [
+          { n: 1, turn: 1, seat: 0, kind: 'play', automatic: false, penalty: false, placed: 2, added: [{ tiles: [word(10, '木'), word(11, '木')], forms: ['林'] }], removed: [] },
+          { n: 2, turn: 2, seat: 1, kind: 'draw', automatic: false, penalty: true, placed: 0, added: [], removed: [] },
+          { n: 3, turn: 3, seat: 2, kind: 'draw', automatic: true, penalty: false, placed: 0, added: [], removed: [] },
+        ],
+      }),
+    )
+    const w = await mountBoard()
+    const items = w.findAll('[data-testid="game-log-item"]').map((li) => li.text())
+    expect(items).toEqual([
+      'Turn 3 Cat ran out of time and drew a tile',
+      "Turn 2 Bob (you)'s play broke a rule, so they drew a tile",
+      'Turn 1 Amy placed 木+木',
+    ])
+  })
+
+  it('shows the summary of a finished game and the help in any game', async () => {
+    getGameMock.mockResolvedValue(
+      buildGameState({
+        status: 'finished',
+        end_reason: 'stalled',
+        summary: { turns: 9, plays: 3, draws: 4, passes: 1, automatic: 2, penalties: 1, refused: 1, dismantles_used: 2, tiles_left: 5 },
+      }),
+    )
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-summary-penalties"]').text()).toBe('1')
+    expect(w.get('[data-testid="game-summary-tilesLeft"]').text()).toBe('5')
+    expect(w.get('[data-testid="game-help"]').text()).toContain('your turn ends and you draw a tile')
+  })
+
+  it('shows the arrangement of the player on turn read only, with no verdict on it', async () => {
+    getGameMock.mockResolvedValue(
+      buildGameState({ seat: 0, staging: { seat: 0, sets: [[word(10, '木'), word(11, '木'), word(20, '口')]], loose: [] } }),
+    )
+    const w = await mountBoard()
+    const staged = w.get('[data-testid="game-others-staging"]')
+    expect(staged.text()).toContain('Amy is arranging (not played yet)')
+    expect(staged.text()).toContain('口')
+    expect(staged.findAll('button')).toHaveLength(0)
+    expect(staged.find('[data-testid="game-set-forms"]').exists()).toBe(false)
+  })
+
+  it('warns that a broken rule costs the turn, and says so when it did', async () => {
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-penalty-warning"]').text()).toContain('you draw a tile instead')
+    playMock.mockResolvedValue({
+      accepted: false,
+      rejection: { code: 'activities/game-invalid-set', set_index: 0 },
+      state: buildGameState({ version: 4, seat: 2 }),
+    })
+    await rackTile(w, 'Tile 木').trigger('click')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+    await w.get('[data-testid="game-play"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-testid="game-refused"]').text()).toBe(
+      'A set in your play was not a valid word, so your turn ended and you drew a tile.',
+    )
+    expect(w.find('[data-testid="game-error"]').exists()).toBe(false)
+  })
+
+  it('previews the sets taken apart against the per-turn limit', async () => {
+    getGameMock.mockResolvedValue(
+      buildGameState({ rules: { unit: 'component', min_set_size: 2, max_dismantles: null, max_dismantles_per_turn: 1, turn_seconds: 90 } }),
+    )
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-taken-apart"]').text()).toBe('Sets taken apart this turn: 0 of 1')
+    await rackTile(w, 'Tile 木').trigger('click')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+    expect(w.get('[data-testid="game-taken-apart"]').text()).toBe('Sets taken apart this turn: 1 of 1')
+  })
+
+  it('lets a player reorder the characters of a word, and not the parts of a character', async () => {
+    const w = await mountBoard()
+    expect(w.find('[data-testid="game-move-right"]').exists()).toBe(false)
+    w.unmount()
+    mounted = null
+
+    getGameMock.mockResolvedValue(
+      buildGameState({
+        rules: { unit: 'character', min_set_size: 2, max_dismantles: null, turn_seconds: 90 },
+        table: [[word(10, '腦'), word(11, '電')]],
+        table_forms: [[]],
+      }),
+    )
+    const v = await mountBoard()
+    await v.get('[data-testid="game-move-right"]').trigger('click')
+    const faces = v.get('[data-testid="game-set"]').findAll('button.game-tile').map((b) => b.text())
+    expect(faces).toEqual(['電', '腦'])
   })
 })
 

@@ -125,6 +125,30 @@ export function returnSelected(s: Staging): Staging {
   }
 }
 
+/** Move the tile at `from` to `to` within the set at `index`: a word reads in order. */
+export function moveWithinSet(s: Staging, index: number, from: number, to: number): Staging {
+  const set = s.sets[index]
+  if (!set || from === to || from < 0 || to < 0 || from >= set.length || to >= set.length) return s
+  const reordered = [...set]
+  const [tile] = reordered.splice(from, 1)
+  reordered.splice(to, 0, tile!)
+  return { ...s, sets: s.sets.map((x, i) => (i === index ? reordered : [...x])), selected: [] }
+}
+
+export type TileUnit = 'component' | 'character'
+
+/** A set's identity as the engine compares it: a component set is unordered, a word is not. */
+function setKey(set: readonly number[], unit: TileUnit): string {
+  return (unit === 'component' ? [...set].sort((a, b) => a - b) : [...set]).join(',')
+}
+
+/** How many sets of the server's table the staged table no longer holds as they were.
+ *  Reordering a word on the table counts, as it does on the server. */
+export function takenApart(s: Staging, serverTable: readonly (readonly number[])[], unit: TileUnit): number {
+  const staged = new Set(s.sets.map((set) => setKey(set, unit)))
+  return serverTable.filter((set) => !staged.has(setKey(set, unit))).length
+}
+
 /** How many of the player's own tiles are on the staged table. */
 export function playedFromRack(s: Staging): number {
   const mine = new Set(s.mine)
@@ -144,13 +168,22 @@ export function isChanged(s: Staging, serverTable: readonly (readonly number[])[
 
 export interface PlayLimits {
   minSetSize: number
+  /** Sets one turn may take apart; absent or null when only the round limit applies. */
+  maxTakenApart?: number | null
+  /** Sets this arrangement takes apart, from `takenApart`. */
+  takenApart?: number
 }
 
-/** Why the staged table cannot be sent yet, or null when it can. A hint, not the rule. */
-export function blocker(s: Staging, limits: PlayLimits): 'loose' | 'nothing-played' | 'set-too-small' | null {
+export type Blocker = 'loose' | 'nothing-played' | 'set-too-small' | 'dismantle-limit'
+
+/** Why the staged table cannot be sent yet, or null when it can. A hint, not the rule.
+ *  A refused play costs the turn, so what can be checked here is checked here. */
+export function blocker(s: Staging, limits: PlayLimits): Blocker | null {
   if (s.loose.length > 0) return 'loose'
   if (playedFromRack(s) === 0) return 'nothing-played'
   if (s.sets.some((set) => set.length < limits.minSetSize)) return 'set-too-small'
+  const max = limits.maxTakenApart
+  if (max != null && (limits.takenApart ?? 0) > max) return 'dismantle-limit'
   return null
 }
 

@@ -152,6 +152,10 @@ export function buildGameState(overrides: Partial<GameStateOut> = {}): GameState
     ],
     my_seat: 1,
     my_rack: [tile(1, '亻'), tile(2, '木'), tile(3, '日'), tile(4, '月')],
+    table_forms: [['林']],
+    recent_moves: [],
+    summary: null,
+    staging: null,
     ...overrides,
   }
 }

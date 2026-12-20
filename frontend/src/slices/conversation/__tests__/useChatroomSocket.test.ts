@@ -463,6 +463,18 @@ describe('useChatroomSocket agent streaming', () => {
     expect(activities.getGameSignal(ROOM)).toMatchObject({ activationId: 'activation_1', seenVersion: 5 })
   })
 
+  it('counts a staged arrangement for the board without moving the version', () => {
+    const mounted = mountSocket()
+    wrapper = mounted.wrapper
+    const activities = useActivitiesStore()
+
+    emit({ type: 'activity.game.updated', activation_id: 'activation_1', version: 5 })
+    emit({ type: 'activity.game.staged', activation_id: 'activation_1', version: 5 })
+    emit({ type: 'activity.game.staged', activation_id: 'activation_1', version: '6' })
+
+    expect(activities.getGameSignal(ROOM)).toMatchObject({ seenVersion: 5, stagedTick: 1 })
+  })
+
   it.each([
     ['a missing version', { activation_id: 'activation_1' }],
     ['a version that is not a whole number', { activation_id: 'activation_1', version: '5' }],

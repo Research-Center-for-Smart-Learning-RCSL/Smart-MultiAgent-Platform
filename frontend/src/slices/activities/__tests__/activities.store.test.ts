@@ -285,11 +285,23 @@ describe('game signals ([R30.52])', () => {
     expect(store.getGameSignal('c1')).toMatchObject({ seenVersion: 3, refreshTick: 2 })
   })
 
+  it('counts staging so the board re-reads, ignoring staging older than the version heard of', () => {
+    const store = useActivitiesStore()
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 5 })
+    store.applyGameStaged('c1', { activationId: 'a1', version: 5 })
+    store.applyGameStaged('c1', { activationId: 'a1', version: 4 })
+
+    expect(store.getGameSignal('c1')).toMatchObject({ seenVersion: 5, stagedTick: 1 })
+    store.applyGameStaged('c1', { activationId: 'a2', version: 1 })
+    expect(store.getGameSignal('c1')).toMatchObject({ activationId: 'a2', seenVersion: 1, stagedTick: 2 })
+  })
+
   it('reads as empty for a room that has heard nothing', () => {
     expect(useActivitiesStore().getGameSignal('nowhere')).toEqual({
       activationId: null,
       seenVersion: 0,
       refreshTick: 0,
+      stagedTick: 0,
     })
   })
 

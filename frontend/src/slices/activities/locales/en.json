@@ -316,7 +316,8 @@
       "blocker": {
         "loose": "Put every tile taken from the table back into a set.",
         "nothingPlayed": "Add at least one tile from your hand.",
-        "setTooSmall": "Every set needs at least {n} tiles."
+        "setTooSmall": "Every set needs at least {n} tiles.",
+        "dismantleLimit": "This takes apart more than {max} sets, the limit for one turn."
       },
       "error": {
         "generic": "The move could not be sent. Try again.",
@@ -330,10 +331,56 @@
         "setTooSmall": "A set has too few tiles.",
         "setTooLarge": "A set has too many tiles.",
         "invalidSet": "That set is not a word. Rearrange it and try again.",
-        "dismantleLimit": "Too many sets have been taken apart this round.",
+        "dismantleLimit": "Too many sets have been taken apart.",
         "notFound": "There is no game in this room.",
         "notParticipant": "You do not have a seat in this game.",
         "rateLimited": "Too many moves. Wait a moment and try again."
+      },
+      "forms": "Forms {text}",
+      "moveLeft": "Move {face} left",
+      "moveRight": "Move {face} right",
+      "takenApartThisTurn": "Sets taken apart this turn: {used} of {max}",
+      "penaltyWarning": "A play that breaks a rule ends your turn, and you draw a tile instead.",
+      "othersStaging": "{name} is arranging (not played yet)",
+      "othersLoose": "Taken from the table:",
+      "ruleDismantlePerTurn": "At most {max} sets may be taken apart in one turn",
+      "refused": {
+        "invalidSet": "A set in your play was not a valid word, so your turn ended and you drew a tile.",
+        "setTooSmall": "A set in your play had too few tiles, so your turn ended and you drew a tile.",
+        "setTooLarge": "A set in your play had too many tiles, so your turn ended and you drew a tile.",
+        "dismantleLimit": "Your play took apart too many sets, so your turn ended and you drew a tile.",
+        "generic": "Your play broke a rule, so your turn ended and you drew a tile."
+      },
+      "log": {
+        "title": "Recent moves",
+        "empty": "No moves yet.",
+        "play": "{name} placed {added}",
+        "playRearranged": "{name} placed {added}, rearranging {removed}",
+        "draw": "{name} drew a tile",
+        "drawTimeout": "{name} ran out of time and drew a tile",
+        "pass": "{name} passed",
+        "passTimeout": "{name} ran out of time and passed",
+        "penalty": "{name}'s play broke a rule, so they drew a tile"
+      },
+      "summary": {
+        "title": "How the game went",
+        "turns": "Turns",
+        "plays": "Plays",
+        "draws": "Draws",
+        "passes": "Passes",
+        "automatic": "Timed out",
+        "penalties": "Refused plays",
+        "dismantlesUsed": "Sets taken apart",
+        "tilesLeft": "Tiles left in hands"
+      },
+      "help": {
+        "title": "How to play",
+        "goal": "Work together to play every tile from every hand onto the shared table.",
+        "setComponent": "A set is character parts that together make a real character.",
+        "setWord": "A set is characters that read as a real word, in order.",
+        "turn": "On your turn, place at least one of your tiles on the table, or draw a tile.",
+        "rearrange": "You may take sets on the table apart and rebuild them, but every tile on the table must stay on the table.",
+        "penalty": "If your play breaks a rule, your turn ends and you draw a tile instead."
       }
     }
   }

@@ -15,6 +15,11 @@
 // An expired turn is passed by the server only when something reads the game, so a
 // client whose clock reaches the deadline reads once, which is what makes the room
 // see the automatic pass without a sweeper.
+//
+// LIVE STAGING ([R30.56])
+// On their turn a player's arrangement is uploaded, debounced, so the room can watch
+// it take shape. The upload is best-effort and carries only tiles the player put on
+// the table; the others re-read on `activity.game.staged` and see it read only.
 
 import {
   computed,
@@ -28,7 +33,7 @@ import {
 } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { ApiError } from '@shared/errors'
-import { drawActivityGame, getActivityGame, playActivityGame } from '../api'
+import { drawActivityGame, getActivityGame, playActivityGame, putActivityGameStaging } from '../api'
 import { activityKeys } from '../queries'
 import { useActivitiesStore } from '../stores/activities'
 import type { GameState } from '../types'
@@ -38,11 +43,14 @@ import {
   isChanged,
   newSetFromSelected,
   returnSelected,
+  moveWithinSet,
   stage,
   takeApart,
+  takenApart,
   toggleSelected,
   toProposal,
   type Staging,
+  type TileUnit,
 } from './gameStaging'
 
 /** Problem-type suffix to the locale key under `activities.game.error`. */
@@ -75,6 +83,8 @@ export function gameErrorKey(err: unknown): string {
 }
 
 const TICK_MS = 1000
+/** Quiet time before an arrangement is shown to the room: tiles move in bursts. */
+export const STAGING_DEBOUNCE_MS = 600
 /** While a turn reads as expired but the server has not moved on, ask again, since
  *  this client's clock may be ahead of the server's. */
 const EXPIRY_RETRY_MS = 3000
@@ -111,12 +121,19 @@ export interface UseGameState {
   refreshedNotice: Ref<boolean>
   /** Why the staged table cannot be sent yet. */
   hint: ComputedRef<ReturnType<typeof blocker>>
+  /** Sets of the server's table this arrangement takes apart. */
+  takenApartCount: ComputedRef<number>
+  /** The per-turn limit on that, or null when there is none. */
+  maxTakenApart: ComputedRef<number | null>
+  /** The arrangement of whoever is on turn, when that is not this viewer. */
+  othersStaging: ComputedRef<GameState['staging'] | null>
   changed: ComputedRef<boolean>
   canPlay: ComputedRef<boolean>
   select: (tileId: number) => void
   newSet: () => void
   addToSet: (index: number) => void
   takeApartSet: (index: number) => void
+  moveInSet: (index: number, from: number, to: number) => void
   returnToHand: () => void
   resetTurn: () => void
   play: () => Promise<void>
@@ -158,6 +175,13 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     () => store.getGameSignal(chatroomId()).refreshTick,
     (tick, previous) => {
       if (tick !== previous) void reload()
+    },
+  )
+  watch(
+    () => store.getGameSignal(chatroomId()).stagedTick,
+    (tick, previous) => {
+      // The player on turn already holds their own arrangement.
+      if (tick !== previous && !myTurn.value) void reload()
     },
   )
 
@@ -220,7 +244,26 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   })
 
   const minSetSize = computed(() => state.value?.rules.min_set_size ?? 2)
-  const hint = computed(() => (staging.value ? blocker(staging.value, { minSetSize: minSetSize.value }) : null))
+  const unit = computed<TileUnit>(() => state.value?.rules.unit ?? 'component')
+  const serverTable = computed(() => (state.value?.table ?? []).map((set) => set.map((tile) => tile.id)))
+  const takenApartCount = computed(() =>
+    staging.value ? takenApart(staging.value, serverTable.value, unit.value) : 0,
+  )
+  const maxTakenApart = computed(() => state.value?.rules.max_dismantles_per_turn ?? null)
+  const hint = computed(() =>
+    staging.value
+      ? blocker(staging.value, {
+          minSetSize: minSetSize.value,
+          maxTakenApart: maxTakenApart.value,
+          takenApart: takenApartCount.value,
+        })
+      : null,
+  )
+  const othersStaging = computed(() => {
+    const game = state.value
+    if (!game?.staging || myTurn.value) return null
+    return game.staging
+  })
   const changed = computed(() => {
     const game = state.value
     return !!staging.value && !!game && isChanged(staging.value, game.table.map((set) => set.map((tile) => tile.id)))
@@ -239,6 +282,8 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   const newSet = (): void => apply(newSetFromSelected)
   const addToSet = (index: number): void => apply((s) => addSelectedToSet(s, index))
   const takeApartSet = (index: number): void => apply((s) => takeApart(s, index))
+  const moveInSet = (index: number, from: number, to: number): void =>
+    apply((s) => moveWithinSet(s, index, from, to))
   const returnToHand = (): void => apply(returnSelected)
   function resetTurn(): void {
     if (!canArrange.value) return
@@ -301,6 +346,39 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     await send(async (game) => ({ state: await drawActivityGame(chatroomId(), game.version) }))
   }
 
+  // ---- showing the room the arrangement --------------------------------------
+  const stagingKey = (s: Staging): string => JSON.stringify([s.sets, s.loose])
+  // What the room was last shown for this version; a fresh turn shows the table.
+  let shownKey: string | null = null
+  let shownVersion: number | null = null
+  let stagingTimer: ReturnType<typeof setTimeout> | undefined
+  watch(
+    () => [staging.value, state.value?.version, myTurn.value, pending.value] as const,
+    ([s, version, mine, busy]) => {
+      clearTimeout(stagingTimer)
+      if (!s || version === undefined || !mine || busy) return
+      if (shownVersion !== version) {
+        shownVersion = version
+        shownKey = stagingKey(stage(serverTable.value, []))
+      }
+      const key = stagingKey(s)
+      if (key === shownKey) return
+      stagingTimer = setTimeout(() => {
+        shownKey = key
+        putActivityGameStaging(
+          chatroomId(),
+          version,
+          s.sets.map((set) => [...set]),
+          [...s.loose],
+        ).catch(() => {
+          // Shown again with the next change; nothing the player can act on.
+          shownKey = null
+        })
+      }, STAGING_DEBOUNCE_MS)
+    },
+  )
+  onScopeDispose(() => clearTimeout(stagingTimer))
+
   // ---- the clock -----------------------------------------------------------
   const now = ref(Date.now())
   const timer = setInterval(() => {
@@ -356,12 +434,16 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     penalised,
     refreshedNotice,
     hint,
+    takenApartCount,
+    maxTakenApart,
+    othersStaging,
     changed,
     canPlay,
     select,
     newSet,
     addToSet,
     takeApartSet,
+    moveInSet,
     returnToHand,
     resetTurn,
     play,

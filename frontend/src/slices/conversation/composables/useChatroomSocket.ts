@@ -706,11 +706,16 @@ export function useChatroomSocket(
       }
       // A game moved ([R30.52]): two ids and a version, never a rack. The board
       // compares the version with the one it holds and re-reads its own view.
-      case 'activity.game.updated': {
+      case 'activity.game.updated':
+      case 'activity.game.staged': {
         const activationId = ev.activation_id
         const version = ev.version
         if (typeof activationId === 'string' && typeof version === 'number' && Number.isInteger(version)) {
-          activitiesStore.applyGameUpdated(roomId, { activationId, version })
+          if (ev.type === 'activity.game.updated') {
+            activitiesStore.applyGameUpdated(roomId, { activationId, version })
+          } else {
+            activitiesStore.applyGameStaged(roomId, { activationId, version })
+          }
         }
         break
       }

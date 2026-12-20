@@ -10,15 +10,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@shared/errors'
 import { buildGameState, renderView } from '../../../../tests/utils'
 import { useActivitiesStore } from '../stores/activities'
-import { gameErrorKey, useGameState, type UseGameState } from '../composables/useGameState'
+import { gameErrorKey, STAGING_DEBOUNCE_MS, useGameState, type UseGameState } from '../composables/useGameState'
 
 const getGameMock = vi.hoisted(() => vi.fn())
 const playMock = vi.hoisted(() => vi.fn())
 const drawMock = vi.hoisted(() => vi.fn())
+const putStagingMock = vi.hoisted(() => vi.fn())
 vi.mock('../api', () => ({
   getActivityGame: getGameMock,
   playActivityGame: playMock,
   drawActivityGame: drawMock,
+  putActivityGameStaging: putStagingMock,
 }))
 
 const ROOM = 'c1'
@@ -61,6 +63,7 @@ afterEach(() => {
   getGameMock.mockReset()
   playMock.mockReset()
   drawMock.mockReset()
+  putStagingMock.mockReset()
 })
 
 describe('reading the game', () => {
@@ -329,6 +332,108 @@ describe('drawing', () => {
     await game.draw()
 
     expect(drawMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('showing the room the arrangement ([R30.56])', () => {
+  it('sends the arrangement once the player pauses, and not again while it stays the same', async () => {
+    vi.useFakeTimers()
+    putStagingMock.mockResolvedValue(undefined)
+    const { game } = await mountComposable()
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS * 2)
+    expect(putStagingMock).not.toHaveBeenCalled()
+
+    game.select(2)
+    game.addToSet(0)
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS - 100)
+    expect(putStagingMock).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(putStagingMock).toHaveBeenCalledTimes(1)
+    expect(putStagingMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]], [])
+    game.select(1)
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS * 2)
+    expect(putStagingMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the room a turn started over, and sends nothing when it is not the viewer’s turn', async () => {
+    vi.useFakeTimers()
+    putStagingMock.mockResolvedValue(undefined)
+    const { game } = await mountComposable()
+    game.select(2)
+    game.addToSet(0)
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS + 10)
+    game.resetTurn()
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS + 10)
+    expect(putStagingMock).toHaveBeenLastCalledWith(ROOM, 3, [[10, 11]], [])
+
+    putStagingMock.mockClear()
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    await game.reload()
+    game.select(2)
+    game.addToSet(0)
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS * 2)
+    expect(putStagingMock).not.toHaveBeenCalled()
+  })
+
+  it('re-reads when the player on turn stages, unless that player is the viewer', async () => {
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    const watcher = await mountComposable()
+    watcher.store.applyGameStaged(ROOM, { activationId: 'act_1', version: 3 })
+    await flushPromises()
+    expect(getGameMock).toHaveBeenCalledTimes(2)
+
+    getGameMock.mockClear()
+    getGameMock.mockResolvedValue(buildGameState())
+    const player = await mountComposable()
+    getGameMock.mockClear()
+    player.store.applyGameStaged(ROOM, { activationId: 'act_1', version: 3 })
+    await flushPromises()
+    expect(getGameMock).not.toHaveBeenCalled()
+  })
+
+  it('shows another player’s staging, never the viewer’s own echo', async () => {
+    const staged = { seat: 0, sets: [[{ id: 10, value: '木' }]], loose: [{ id: 11, value: '木' }] }
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0, staging: staged }))
+    const { game } = await mountComposable()
+    expect(game.othersStaging.value).toEqual(staged)
+
+    getGameMock.mockResolvedValue(buildGameState({ staging: { ...staged, seat: 1 } }))
+    await game.reload()
+    expect(game.othersStaging.value).toBeNull()
+  })
+})
+
+describe('the per-turn limit ([R30.51])', () => {
+  it('counts the sets a staged play takes apart and blocks it past the limit', async () => {
+    getGameMock.mockResolvedValue(
+      buildGameState({ rules: { unit: 'component', min_set_size: 2, max_dismantles: null, max_dismantles_per_turn: 0, turn_seconds: 90 } }),
+    )
+    const { game } = await mountComposable()
+    expect(game.maxTakenApart.value).toBe(0)
+
+    game.select(2)
+    game.addToSet(0)
+
+    expect(game.takenApartCount.value).toBe(1)
+    expect(game.hint.value).toBe('dismantle-limit')
+    expect(game.canPlay.value).toBe(false)
+    game.resetTurn()
+    game.select(1)
+    game.select(2)
+    game.newSet()
+    expect(game.takenApartCount.value).toBe(0)
+    expect(game.canPlay.value).toBe(true)
+  })
+
+  it('moves a character within a staged word', async () => {
+    getGameMock.mockResolvedValue(
+      buildGameState({ rules: { unit: 'character', min_set_size: 2, max_dismantles: null, turn_seconds: 90 } }),
+    )
+    const { game } = await mountComposable()
+    game.moveInSet(0, 0, 1)
+    expect(game.staging.value?.sets).toEqual([[11, 10]])
+    expect(game.takenApartCount.value).toBe(1)
   })
 })
 
