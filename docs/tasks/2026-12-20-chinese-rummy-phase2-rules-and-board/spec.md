@@ -307,13 +307,13 @@ New `PUT /activity-game/staging` (204). `gen:api` rerun required.
 
 ## 7. NFR Checklist
 
-- [ ] i18n: every new string in both locales, parity test.
-- [ ] Audit log: start records the deal set and deal; turns stay unaudited (first dossier D-10).
-- [ ] Tenant isolation: the staging route uses the same room authorisation as the other game routes
+- [x] i18n: every new string in both locales, parity test.
+- [x] Audit log: start records the deal set and deal; turns stay unaudited (first dossier D-10).
+- [x] Tenant isolation: the staging route uses the same room authorisation as the other game routes
   (`activity_games.py:153-166`); staging is keyed by game id.
-- [ ] Error handling UX: refused play shows the rule and that the turn ended; a start refused for the
+- [x] Error handling UX: refused play shows the rule and that the turn ended; a start refused for the
   deal names the cause; staging upload failures are silent and retried by the next change.
-- [ ] Performance: staging uploads are debounced on the client and rate limited per user on the
+- [x] Performance: staging uploads are debounced on the client and rate limited per user on the
   server; the state read adds at most 30 moves; the solver runs offline only.
 
 ## 8. Security Considerations
@@ -363,32 +363,32 @@ New `PUT /activity-game/staging` (204). `gen:api` rerun required.
 ## 11. Acceptance Criteria
 
 Part A
-- [ ] AC-1: A deal set file is loaded, validated and cached; malformed, oversized or mismatched files
+- [x] AC-1: A deal set file is loaded, validated and cached; malformed, oversized or mismatched files
   are refused with a clear error and do not crash a start.
-- [ ] AC-2: Starting a type that names a deal deals exactly its racks and pile, for every group; a start
+- [x] AC-2: Starting a type that names a deal deals exactly its racks and pile, for every group; a start
   is refused when the deal is missing, its lexicon version or rules differ from the type's, or the
   connected roster size differs from its seats.
-- [ ] AC-3: The solver returns `winnable` for a hand-built deal that needs rearrangement,
+- [x] AC-3: The solver returns `winnable` for a hand-built deal that needs rearrangement,
   `not_winnable` for one that cannot be won, and `not_winnable` at a per-turn limit of zero for the
   first one; results agree with brute force on small deals.
-- [ ] AC-4: `python -m smap.lexicon deals generate` writes a deal set of accepted deals only, and
+- [x] AC-4: `python -m smap.lexicon deals generate` writes a deal set of accepted deals only, and
   `deals verify` confirms it; on the current component pack it accepts at least one deal for three
   seats within the budget, with the time recorded.
-- [ ] AC-5: The per-turn limit refuses a play that takes apart more sets than it allows, resets every
+- [x] AC-5: The per-turn limit refuses a play that takes apart more sets than it allows, resets every
   turn, and coexists with a game-wide limit.
-- [ ] AC-6: A play refused for a game rule ends the turn as a penalty draw, records the attempt and is
+- [x] AC-6: A play refused for a game rule ends the turn as a penalty draw, records the attempt and is
   answered with the rejection and the new state; a protocol error neither draws nor records.
-- [ ] AC-7: The staging route accepts only the seat on turn at the current version with tiles it holds
+- [x] AC-7: The staging route accepts only the seat on turn at the current version with tiles it holds
   or that are on the table, publishes ids and version only, and the state read returns the staging
   to other readers with faces; no validity or formed text is attached to it.
-- [ ] AC-8: The state read returns formed text for each committed set, the last 30 moves without any
+- [x] AC-8: The state read returns formed text for each committed set, the last 30 moves without any
   drawn tile, and a summary for a finished game.
 - [ ] AC-9: The board shows formed text, the recent moves, help, the summary, the other player's
   staging read only, the per-turn dismantle preview and the penalty warning; at the word level a
   player can reorder the characters of a staged set.
-- [ ] AC-10: The export is schema version 6 with the new columns and `game_attempts.csv`, carrying no
+- [x] AC-10: The export is schema version 6 with the new columns and `game_attempts.csv`, carrying no
   rack tile that was not proposed for the table.
-- [ ] AC-11: The shipped course uses 180-second turns and a per-turn limit of 2, and names deals.
+- [x] AC-11: The shipped course uses 180-second turns and a per-turn limit of 2, and names deals.
 - [ ] AC-12: Backend and frontend suites, lint, types, build and the openapi drift check pass.
 
 Part B
@@ -443,6 +443,48 @@ Add after R30.55:
 
 Appended by /build. Empty means the implementation matches this spec exactly.
 
+- **D-1, word deals are scarce at the specified size.** With three seats, a rack of eight and a pile
+  of six, the solver decides few word candidates within a practical budget: on the packs of
+  2026-12-20 it kept 3 of 60 word candidates in about 11 minutes at 20,000 nodes, against 10 of 21
+  component candidates in about 15 minutes at 50,000 nodes. The deal size and the search were not
+  changed (section 10 allowed either); the tool skips undecided candidates, so a word deal set is
+  slower to build but every kept deal is proven. The measurement is in `docs/operations.md` 7b.5.
+- **D-2, a deal set and a deal are stored as a pair.** Migration 0117 adds
+  `ck_activity_games_deal_pair`, so a game row names both or neither, matching the `game_config`
+  validation. The spec listed the columns only.
+- **D-3, a type with a deal may not also set the round-wide limit.** Deals are verified under the
+  per-turn limit only, so a round-wide `max_dismantles` would play a deal under rules it was not
+  verified for; `select_deal` refuses that start, and the shipped course drops `max_dismantles`.
+- **D-4, a deal carries no separate `seats` field.** Its seat count is the number of its racks,
+  which cannot disagree with a stored count. E-1 listed `seats` as its own field.
+- **D-5, a penalty on an empty pile is a pass.** `penalty_draw` reuses the draw-turn path, so with
+  nothing left to draw the penalised turn is recorded as a pass marked `penalty`. The board summary
+  and the export both count it as a penalty and not as a pass.
+- **D-6, staging is published only when stored, and re-reads are throttled.** A staging write that
+  Redis refuses is not broadcast, and the board re-reads another player's staging at most once a
+  second, the last change in a burst included (security audit hardening). The client also refuses
+  to send a play that takes apart more sets than the per-turn limit, as a hint like the others.
+- **D-7, the deal tool is documented as `docs/operations.md` 7b.5,** a new subsection after the pack
+  tooling of 7b.4, rather than inside 7b.4.
+
 ## 16. Follow-ups
 
-None yet.
+- **FU-1, activities application imports infrastructure types.** `game_service.py` builds the
+  concrete repositories and staging store, and `game_view.py` reads `StoredGame`, `StoredMove`,
+  `MoveCounts` and `StoredStaging` from infrastructure. Staging now has a Protocol; the rest predates
+  this task (first dossier FU-13) and belongs to giving the context repository Protocols.
+- **FU-2, two near-identical file providers.** `DirectoryDealSetProvider` (`game_deals.py`) repeats
+  the mtime and size cache of `DirectoryLexiconProvider` (`game_lexicons.py`); one generic stamped
+  file provider would serve both.
+- **FU-3, board and view size.** `build_view` is about 105 lines with inline staging, summary and
+  move mapping; `useGameState.ts` gained the staging upload (extract `useStagingBroadcast`);
+  `GameBoard.vue` computes committed forms itself; read-only tile markup and the rule lines are
+  rendered in more than one component.
+- **FU-4, `DealMismatch` detail.** A refused start shows the facilitator the pack key and version
+  and the deal ids; a fixed detail with `seats_required` would say enough (security hardening).
+- **FU-5, pre-existing type errors.** `mypy .` reports `shared_kernel/storage/svg_sanitize.py`
+  (defusedxml stubs) and `contexts/activities/domain/group_consent.py:115`, both outside this task.
+- **FU-6, the route imports `GameNotFound` from the domain** (`activity_games.py:25`) rather than
+  through the facade; predates this task.
+- **FU-7, a flaky frontend test.** `AgentToolsView.test.ts` (CodeMirror lint diagnostic) failed once
+  under the full local suite and passes alone.
