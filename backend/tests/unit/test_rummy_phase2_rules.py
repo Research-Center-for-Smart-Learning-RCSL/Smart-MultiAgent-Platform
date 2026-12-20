@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from contexts.activities.domain.game import (
@@ -226,7 +227,12 @@ class TestConfig:
         assert "deal_set" not in rules
 
 
-_VERIFIED = {"solver": 1, "with_rearranging": "winnable", "without_rearranging": "not_winnable"}
+_VERIFIED: dict[str, Any] = {
+    "solver": 1,
+    "with_rearranging": "winnable",
+    "without_rearranging": "not_winnable",
+}
+_UNKEPT: dict[str, Any] = {**_VERIFIED, "without_rearranging": "unknown"}
 
 
 def _deal_set(**overrides: Any) -> dict[str, Any]:
@@ -292,7 +298,7 @@ class TestDealSets:
                         "id": "a",
                         "racks": [["木"], ["木"]],
                         "pile": [],
-                        "verification": {**_VERIFIED, "without_rearranging": "unknown"},
+                        "verification": _UNKEPT,
                     }
                 ]
             },
@@ -481,10 +487,11 @@ class TestDealsCommand:
         (tmp_path / "components.json").write_text(json.dumps(pack, ensure_ascii=False), encoding="utf-8")
         return tmp_path
 
-    def _generate(self, lexicon_dir: Path, *extra: str) -> Any:
+    def _generate(self, lexicon_dir: Path, *extra: str, standalone_mode: bool = True) -> Any:
         return CliRunner().invoke(
             app,
-            [
+            standalone_mode=standalone_mode,
+            args=[
                 "deals",
                 "generate",
                 "--lexicon-dir",
@@ -563,9 +570,10 @@ class TestDealsCommand:
         assert missing.exception is None or isinstance(missing.exception, SystemExit)
         assert "lexicon components" in missing.output
 
-        bad_unit = self._generate(self._pack_dir(tmp_path), "--unit", "glyph")
-        assert bad_unit.exit_code == 2
-        assert "--unit" in bad_unit.output
+        # Without standalone mode the usage error surfaces as itself, not as rich-rendered text.
+        bad_unit = self._generate(self._pack_dir(tmp_path), "--unit", "glyph", standalone_mode=False)
+        assert isinstance(bad_unit.exception, typer.BadParameter)
+        assert bad_unit.exception.param_hint == "--unit"
 
     def test_ids_too_long_are_refused_before_any_solving(self, tmp_path: Path) -> None:
         lexicon_dir = self._pack_dir(tmp_path)
@@ -583,9 +591,10 @@ class TestDealsCommand:
                 "--first-seed",
                 str(10**25),
             ],
+            standalone_mode=False,
         )
-        assert result.exit_code == 2
-        assert "64 characters" in result.output
+        assert isinstance(result.exception, typer.BadParameter)
+        assert "64 characters" in result.exception.message
         assert not (lexicon_dir / "deals").exists()
 
     def test_verify_passes_then_fails_once_the_pack_changes(self, tmp_path: Path) -> None:
