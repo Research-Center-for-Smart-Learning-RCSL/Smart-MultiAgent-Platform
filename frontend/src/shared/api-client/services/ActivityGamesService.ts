@@ -3,8 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DrawIn } from '../models/DrawIn';
+import type { GamePlayOutcomeOut } from '../models/GamePlayOutcomeOut';
 import type { GameStateOut } from '../models/GameStateOut';
 import type { PlayIn } from '../models/PlayIn';
+import type { StagingIn } from '../models/StagingIn';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -62,8 +64,13 @@ export class ActivityGamesService {
     }
     /**
      * Play Activity Game
-     * Propose the next table. Accepted whole or refused whole, with the rule broken.
-     * @returns GameStateOut Successful Response
+     * Propose the next table, accepted or refused whole.
+     *
+     * A proposal that breaks a rule of the game (a set that forms nothing, of the wrong
+     * size, or too many sets taken apart) is recorded and ends the turn with a penalty
+     * draw, so it is answered 200 with the rule broken and the new state. A malformed
+     * or stale request costs nothing and keeps its error status.
+     * @returns GamePlayOutcomeOut Successful Response
      * @throws ApiError
      */
     public static playActivityGameApiChatroomsChatroomIdActivityGamePlaysPost({
@@ -72,10 +79,36 @@ export class ActivityGamesService {
     }: {
         chatroomId: string,
         requestBody: PlayIn,
-    }): CancelablePromise<GameStateOut> {
+    }): CancelablePromise<GamePlayOutcomeOut> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/chatrooms/{chatroom_id}/activity-game/plays',
+            path: {
+                'chatroom_id': chatroomId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Request Validation Problem`,
+            },
+        });
+    }
+    /**
+     * Put Activity Game Staging
+     * Show the room the arrangement the caller is building on their turn ([R30.56]).
+     * @returns void
+     * @throws ApiError
+     */
+    public static putActivityGameStagingApiChatroomsChatroomIdActivityGameStagingPut({
+        chatroomId,
+        requestBody,
+    }: {
+        chatroomId: string,
+        requestBody: StagingIn,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/chatrooms/{chatroom_id}/activity-game/staging',
             path: {
                 'chatroom_id': chatroomId,
             },

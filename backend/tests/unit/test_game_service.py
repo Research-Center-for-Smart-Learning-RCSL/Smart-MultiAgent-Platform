@@ -25,10 +25,15 @@ from contexts.activities.domain.game import (
     GameStatus,
     MoveKind,
     PackLexicon,
+    TileUnit,
+    generate_deal,
     parse_game_config,
     playable_entries,
 )
+from contexts.activities.domain.game.deals import DealRules, DealSet, DealSpec
 from contexts.activities.domain.game.errors import (
+    DealMismatch,
+    DealUnavailable,
     GameFinished,
     GameNotFound,
     GameNotParticipant,
@@ -36,6 +41,8 @@ from contexts.activities.domain.game.errors import (
     GameRosterInvalid,
     GameVersionConflict,
     LexiconUnavailable,
+    SetTooSmall,
+    TileNotInRack,
 )
 from contexts.activities.domain.models import (
     ActivationStatus,
@@ -43,8 +50,14 @@ from contexts.activities.domain.models import (
     ActivityType,
     ValidatorKind,
 )
+from contexts.activities.infrastructure.game_staging_store import StoredStaging
 from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack
-from contexts.activities.infrastructure.repositories.game_repo import Participant, StoredGame
+from contexts.activities.infrastructure.repositories.game_repo import (
+    MoveCounts,
+    Participant,
+    StoredGame,
+    StoredMove,
+)
 
 _T0 = dt.datetime(2026, 12, 14, 9, 0, tzinfo=dt.UTC)
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "rummy"
@@ -114,10 +127,13 @@ class _Repo:
     def __init__(self, sessions: _Sessions, activations: _Activations) -> None:
         self.game: StoredGame | None = None
         self.moves: list[tuple[int, Any]] = []
+        self.attempts: list[dict[str, Any]] = []
         self._sessions = sessions
         self._activations = activations
 
-    async def create(self, *, activation_id, state, session_ids, config, lexicon_version, seed) -> uuid.UUID:  # type: ignore[no-untyped-def]
+    async def create(  # type: ignore[no-untyped-def]
+        self, *, activation_id, state, session_ids, config, lexicon_version, seed, deal_set=None, deal=None
+    ) -> uuid.UUID:
         seats = tuple(Participant(s, self._sessions.subject_of[s], False) for s in session_ids)
         self.game = StoredGame(
             id=uuid.uuid4(),
@@ -129,6 +145,8 @@ class _Repo:
             seed=seed,
             created_at=_T0,
             finished_at=None,
+            deal_set=deal_set,
+            deal=deal,
         )
         return self.game.id
 
@@ -145,6 +163,49 @@ class _Repo:
 
     async def append_moves(self, game_id: uuid.UUID, first_n: int, moves: Any) -> None:
         self.moves.extend((first_n + i, m) for i, m in enumerate(moves))
+
+    async def record_attempt(self, game_id: uuid.UUID, **fields: Any) -> None:
+        self.attempts.append({"n": len(self.attempts) + 1, **fields})
+
+    async def recent_moves(self, game_id: uuid.UUID, *, limit: int) -> list[StoredMove]:
+        return [
+            StoredMove(
+                n=n,
+                seat=m.seat,
+                turn=m.turn,
+                kind=m.kind.value,
+                automatic=m.automatic,
+                added=m.added,
+                removed=m.removed,
+                placed=m.placed,
+                created_at=_T0,
+                penalty=m.penalty,
+            )
+            for n, m in self.moves[-limit:]
+        ]
+
+    async def move_counts(self, game_id: uuid.UUID) -> MoveCounts:
+        kinds = [m for _, m in self.moves]
+        return MoveCounts(
+            plays=sum(m.kind.value == "play" for m in kinds),
+            draws=sum(m.kind.value == "draw" and not m.penalty for m in kinds),
+            passes=sum(m.kind.value == "pass" for m in kinds),
+            automatic=sum(m.automatic for m in kinds),
+            penalties=sum(m.penalty for m in kinds),
+            refused=len(self.attempts),
+        )
+
+
+class _Staging:
+    def __init__(self) -> None:
+        self.stored: dict[uuid.UUID, StoredStaging] = {}
+
+    async def put(self, game_id: uuid.UUID, staging: StoredStaging, *, turn_seconds: int) -> bool:
+        self.stored[game_id] = staging
+        return True
+
+    async def get(self, game_id: uuid.UUID) -> StoredStaging | None:
+        return self.stored.get(game_id)
 
 
 def _game_type(**over: Any) -> ActivityType:
@@ -192,7 +253,13 @@ class _World:
         async def roster_source(chatroom_id: uuid.UUID) -> Any:
             return self.roster
 
-        self.service = GameService(AsyncMock(), lexicons=_Lexicons(lexicon), roster_source=roster_source)
+        self.staging = _Staging()
+        self.service = GameService(
+            AsyncMock(),
+            lexicons=_Lexicons(lexicon),
+            staging=self.staging,  # type: ignore[arg-type]
+            roster_source=roster_source,
+        )
         self.service._repo = self.repo  # type: ignore[assignment]
         self.service._activations = self.activations  # type: ignore[assignment]
         self.service._sessions = self.sessions  # type: ignore[assignment]
@@ -339,9 +406,11 @@ class TestPlay:
         mover = _mover(world)
         table = _a_legal_table(world)
         with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
-            view = await world.service.play(
+            result = await world.service.play(
                 chatroom_id=_CHATROOM, subject_id=mover, base_version=0, table=table
             )
+        assert result.rejection is None
+        view = result.view
         assert (view.version, view.turn, view.seat) == (1, 2, 1)
         assert len(view.table) == 1
         assert world.repo.moves[0][0] == 1
@@ -663,3 +732,252 @@ class TestTurnSubmissions:
         with patch.object(gs, "now", return_value=_T0 + dt.timedelta(seconds=5)):
             await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
         assert world.activations.calls == []
+
+
+# -- Phase 2: refused plays, staging, the board's extras and fixed deals --------------
+# docs/tasks/2026-12-20-chinese-rummy-phase2-rules-and-board AC-2, AC-6, AC-7, AC-8.
+
+
+def _other_seat_tile(world: _World) -> int:
+    game = world.repo.game
+    assert game is not None
+    other = (game.state.seat + 1) % len(game.seats)
+    return game.state.hands[other][0]
+
+
+class TestRefusedPlay:
+    async def test_a_rule_broken_costs_the_turn_and_is_recorded(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        game = world.repo.game
+        assert game is not None
+        mover, seat = _mover(world), game.state.seat
+        lone = game.state.hands[seat][0]
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            result = await world.service.play(
+                chatroom_id=_CHATROOM, subject_id=mover, base_version=0, table=[[lone]]
+            )
+        assert isinstance(result.rejection, SetTooSmall)
+        assert (result.view.version, result.view.turn) == (1, 2)
+        assert result.view.seat != seat
+        ((_, move),) = world.repo.moves
+        assert (move.kind, move.penalty, move.seat) == (MoveKind.DRAW, True, seat)
+        (attempt,) = world.repo.attempts
+        assert attempt["proposed"] == [[lone]]
+        assert attempt["code"] == "activities/game-set-too-small"
+        assert (attempt["set_index"], attempt["seat"], attempt["turn"], attempt["version"]) == (0, seat, 1, 0)
+        (recorded,) = world.submissions.recorded
+        assert recorded["payload"]["action"] == "draw"
+        assert result.view.recent_moves[-1].penalty is True
+
+    async def test_a_proposal_naming_someone_elses_tile_costs_nothing(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        stranger = _other_seat_tile(world)
+        with (
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=_T0),
+            pytest.raises(TileNotInRack),
+        ):
+            await world.service.play(
+                chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0, table=[[stranger]]
+            )
+        assert world.repo.attempts == []
+        assert world.repo.moves == []
+        assert world.submissions.recorded == []
+
+    async def test_a_stale_proposal_costs_nothing(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        game = world.repo.game
+        assert game is not None
+        lone = game.state.hands[game.state.seat][0]
+        with (
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=_T0),
+            pytest.raises(GameVersionConflict),
+        ):
+            await world.service.play(
+                chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=4, table=[[lone]]
+            )
+        assert world.repo.attempts == []
+        assert world.repo.moves == []
+
+
+class TestStaging:
+    async def _stage(self, world: _World, subject: uuid.UUID, **over: Any) -> tuple[uuid.UUID, int]:
+        game = world.repo.game
+        assert game is not None
+        args: dict[str, Any] = {
+            "base_version": 0,
+            "sets": [[game.state.hands[game.state.seat][0]]],
+            "loose": [],
+        }
+        args.update(over)
+        with patch.object(gs, "now", return_value=_T0):
+            return await world.service.put_staging(chatroom_id=_CHATROOM, subject_id=subject, **args)
+
+    async def test_the_room_sees_what_the_mover_arranges_with_faces(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        game = world.repo.game
+        assert game is not None
+        tile = game.state.hands[game.state.seat][0]
+        assert await self._stage(world, _mover(world)) == (world.activation.id, 0)
+        reader = next(p.subject_id for p in game.seats if p.subject_id != _mover(world))
+        with patch.object(gs, "now", return_value=_T0):
+            view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=reader)
+        assert view.staging is not None
+        assert view.staging.seat == game.state.seat
+        assert [[t.id for t in s] for s in view.staging.sets] == [[tile]]
+        assert view.staging.sets[0][0].value == game.state.tiles[tile]
+
+    async def test_only_the_mover_at_the_current_version_with_own_tiles(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        game = world.repo.game
+        assert game is not None
+        waiting = next(p.subject_id for p in game.seats if p.subject_id != _mover(world))
+        with pytest.raises(GameNotYourTurn):
+            await self._stage(world, waiting)
+        with pytest.raises(GameVersionConflict):
+            await self._stage(world, _mover(world), base_version=3)
+        with pytest.raises(TileNotInRack):
+            await self._stage(world, _mover(world), sets=[], loose=[_other_seat_tile(world)])
+        with pytest.raises(GameNotParticipant):
+            await self._stage(world, uuid.UUID(int=999))
+        assert world.staging.stored == {}
+
+    async def test_a_turn_whose_clock_ran_out_cannot_be_staged(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        with (
+            patch.object(gs, "now", return_value=_T0 + dt.timedelta(seconds=61)),
+            pytest.raises(GameNotYourTurn),
+        ):
+            await world.service.put_staging(
+                chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0, sets=[], loose=[]
+            )
+
+    async def test_staging_of_an_earlier_version_is_not_shown(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        await self._stage(world, _mover(world))
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.draw(chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0)
+            view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+        assert view.staging is None
+
+
+class TestBoardExtras:
+    async def test_table_sets_carry_what_they_form(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        table = _a_legal_table(world)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            view = (
+                await world.service.play(
+                    chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0, table=table
+                )
+            ).view
+        assert len(view.table_forms) == len(view.table) == 1
+        values = [t.value for t in view.table[0]]
+        assert view.table_forms[0] == lexicon.forms(TileUnit.COMPONENT, values)
+        assert view.table_forms[0]
+        (move,) = view.recent_moves
+        assert move.kind == "play"
+        assert move.added[0].forms == view.table_forms[0]
+
+    async def test_a_draw_in_the_log_names_no_tile(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            view = await world.service.draw(chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0)
+        (move,) = view.recent_moves
+        assert (move.kind, move.added, move.removed, move.placed) == ("draw", (), (), 0)
+
+    async def test_a_finished_game_has_a_summary_and_a_running_one_none(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            running = await world.service.draw(
+                chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0
+            )
+            assert running.summary is None
+            await world.service.finish_for_activation(world.activation.id)
+            game = world.repo.game
+            assert game is not None
+            view = await world.service._full_view(game, None)
+        assert view.summary is not None
+        assert (view.summary.turns, view.summary.draws, view.summary.plays) == (2, 1, 0)
+        assert view.summary.tiles_left == sum(len(h) for h in game.state.hands)
+
+    async def test_a_missing_pack_hides_forms_but_not_the_board(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        world.service._lexicons = _Lexicons(LexiconUnavailable("gone"))  # type: ignore[assignment]
+        with patch.object(gs, "now", return_value=_T0):
+            view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+        assert view.table_forms == ()
+
+
+class _Deals:
+    def __init__(self, deal_set: DealSet | Exception) -> None:
+        self._deal_set = deal_set
+
+    async def get(self, key: str) -> DealSet:
+        if isinstance(self._deal_set, Exception):
+            raise self._deal_set
+        return self._deal_set
+
+
+def _fixed(lexicon: PackLexicon, *, seats: int = 3, lexicon_version: str | None = None) -> DealSet:
+    rules = parse_game_config(_CONFIG).rules()
+    dealt = generate_deal(lexicon, rules, seats=seats, rack_size=5, pile_size=3, seed=_SEED)
+    spec = DealSpec(
+        id="d1",
+        racks=tuple(tuple(dealt.tiles[t] for t in hand) for hand in dealt.hands),
+        pile=tuple(dealt.tiles[t] for t in dealt.pile),
+        verification={},
+    )
+    return DealSet(
+        version="deals-x",
+        lexicon="fixture",
+        lexicon_version=lexicon_version or lexicon.version,
+        rules=DealRules(TileUnit.COMPONENT, 2, None),
+        deals=(spec,),
+    )
+
+
+class TestFixedDeal:
+    async def _start(self, lexicon: PackLexicon, deals: DealSet | Exception, n: int = 3) -> _World:
+        world = _World(_people(n), lexicon, _activation())
+        world.service._deals = _Deals(deals)  # type: ignore[assignment]
+        activity_type = _game_type(deal_set="rummy", deal="d1")
+        with (
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=_T0),
+            patch.object(gs.secrets, "randbits", return_value=11),
+        ):
+            await world.service.start_for_activation(activation=world.activation, activity_type=activity_type)
+        return world
+
+    async def test_every_group_is_dealt_the_named_racks_and_pile(self, lexicon: PackLexicon) -> None:
+        deal_set = _fixed(lexicon)
+        spec = deal_set.deals[0]
+        for _ in range(2):
+            world = await self._start(lexicon, deal_set)
+            game = world.repo.game
+            assert game is not None
+            state = game.state
+            racks = sorted(sorted(state.tiles[t] for t in hand) for hand in state.hands)
+            assert racks == sorted(sorted(rack) for rack in spec.racks)
+            assert [state.tiles[t] for t in state.pile] == list(spec.pile)
+            assert (game.deal_set, game.deal) == ("rummy", "d1")
+
+    @pytest.mark.parametrize(
+        ("deals", "n", "error"),
+        [
+            (DealUnavailable("missing"), 3, DealUnavailable),
+            (None, 4, DealMismatch),
+            ("other-version", 3, DealMismatch),
+        ],
+    )
+    async def test_a_deal_that_cannot_be_played_here_refuses_the_start(
+        self, lexicon: PackLexicon, deals: Any, n: int, error: type[Exception]
+    ) -> None:
+        if deals is None:
+            deals = _fixed(lexicon)
+        elif deals == "other-version":
+            deals = _fixed(lexicon, lexicon_version="fixture-0")
+        with pytest.raises(error):
+            await self._start(lexicon, deals, n)

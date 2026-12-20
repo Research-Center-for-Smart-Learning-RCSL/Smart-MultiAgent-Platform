@@ -7792,6 +7792,60 @@
         "title": "ForceTransferIn",
         "type": "object"
       },
+      "GamePlayOutcomeOut": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "rejection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameRejectionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/GameStateOut"
+          }
+        },
+        "required": [
+          "accepted",
+          "rejection",
+          "state"
+        ],
+        "title": "GamePlayOutcomeOut",
+        "type": "object"
+      },
+      "GameRejectionOut": {
+        "description": "The rule a refused play broke. The turn has ended with a penalty draw.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "set_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Index"
+          }
+        },
+        "required": [
+          "code",
+          "set_index"
+        ],
+        "title": "GameRejectionOut",
+        "type": "object"
+      },
       "GameRulesOut": {
         "description": "The rules in force, which participants are shown ([R30.50]).",
         "properties": {
@@ -7906,6 +7960,13 @@
             "title": "Pile Count",
             "type": "integer"
           },
+          "recent_moves": {
+            "items": {
+              "$ref": "#/components/schemas/MoveOut"
+            },
+            "title": "Recent Moves",
+            "type": "array"
+          },
           "rules": {
             "$ref": "#/components/schemas/GameRulesOut"
           },
@@ -7920,6 +7981,16 @@
             "title": "Seats",
             "type": "array"
           },
+          "staging": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StagingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "active",
@@ -7927,6 +7998,16 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "table": {
             "items": {
@@ -7936,6 +8017,16 @@
               "type": "array"
             },
             "title": "Table",
+            "type": "array"
+          },
+          "table_forms": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Table Forms",
             "type": "array"
           },
           "turn": {
@@ -7967,9 +8058,66 @@
           "table",
           "seats",
           "my_seat",
-          "my_rack"
+          "my_rack",
+          "table_forms",
+          "recent_moves",
+          "summary",
+          "staging"
         ],
         "title": "GameStateOut",
+        "type": "object"
+      },
+      "GameSummaryOut": {
+        "properties": {
+          "automatic": {
+            "title": "Automatic",
+            "type": "integer"
+          },
+          "dismantles_used": {
+            "title": "Dismantles Used",
+            "type": "integer"
+          },
+          "draws": {
+            "title": "Draws",
+            "type": "integer"
+          },
+          "passes": {
+            "title": "Passes",
+            "type": "integer"
+          },
+          "penalties": {
+            "title": "Penalties",
+            "type": "integer"
+          },
+          "plays": {
+            "title": "Plays",
+            "type": "integer"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "tiles_left": {
+            "title": "Tiles Left",
+            "type": "integer"
+          },
+          "turns": {
+            "title": "Turns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "turns",
+          "plays",
+          "draws",
+          "passes",
+          "automatic",
+          "penalties",
+          "refused",
+          "dismantles_used",
+          "tiles_left"
+        ],
+        "title": "GameSummaryOut",
         "type": "object"
       },
       "GoogleLinkStartOut": {
@@ -10254,6 +10402,71 @@
           "embedding"
         ],
         "title": "ModelCatalogOut",
+        "type": "object"
+      },
+      "MoveOut": {
+        "description": "One committed turn. A draw names no tile.",
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/SetOut"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "automatic": {
+            "title": "Automatic",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "play",
+              "draw",
+              "pass"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "penalty": {
+            "title": "Penalty",
+            "type": "boolean"
+          },
+          "placed": {
+            "title": "Placed",
+            "type": "integer"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/SetOut"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "seat": {
+            "title": "Seat",
+            "type": "integer"
+          },
+          "turn": {
+            "title": "Turn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "seat",
+          "turn",
+          "kind",
+          "automatic",
+          "penalty",
+          "placed",
+          "added",
+          "removed"
+        ],
+        "title": "MoveOut",
         "type": "object"
       },
       "NotificationKind": {
@@ -13103,6 +13316,30 @@
         "title": "SessionPolicyOut",
         "type": "object"
       },
+      "SetOut": {
+        "properties": {
+          "forms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Forms",
+            "type": "array"
+          },
+          "tiles": {
+            "items": {
+              "$ref": "#/components/schemas/TileOut"
+            },
+            "title": "Tiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tiles",
+          "forms"
+        ],
+        "title": "SetOut",
+        "type": "object"
+      },
       "SkillBindingOut": {
         "properties": {
           "agent_id": {
@@ -13806,6 +14043,83 @@
           "created_at"
         ],
         "title": "SnapshotOut",
+        "type": "object"
+      },
+      "StagingIn": {
+        "additionalProperties": false,
+        "description": "What the caller is arranging: sets in progress and table tiles not yet placed.",
+        "properties": {
+          "base_version": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "loose": {
+            "items": {
+              "maximum": 999.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 1000,
+            "title": "Loose",
+            "type": "array"
+          },
+          "sets": {
+            "items": {
+              "items": {
+                "maximum": 999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              "maxItems": 12,
+              "minItems": 1,
+              "type": "array"
+            },
+            "maxItems": 100,
+            "title": "Sets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_version",
+          "sets",
+          "loose"
+        ],
+        "title": "StagingIn",
+        "type": "object"
+      },
+      "StagingOut": {
+        "description": "The arrangement of the player on turn, read only; never judged.",
+        "properties": {
+          "loose": {
+            "items": {
+              "$ref": "#/components/schemas/TileOut"
+            },
+            "title": "Loose",
+            "type": "array"
+          },
+          "seat": {
+            "title": "Seat",
+            "type": "integer"
+          },
+          "sets": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/TileOut"
+              },
+              "type": "array"
+            },
+            "title": "Sets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "seat",
+          "sets",
+          "loose"
+        ],
+        "title": "StagingOut",
         "type": "object"
       },
       "StepOut": {
@@ -22762,7 +23076,7 @@
     },
     "/api/chatrooms/{chatroom_id}/activity-game/plays": {
       "post": {
-        "description": "Propose the next table. Accepted whole or refused whole, with the rule broken.",
+        "description": "Propose the next table, accepted or refused whole.\n\nA proposal that breaks a rule of the game (a set that forms nothing, of the wrong\nsize, or too many sets taken apart) is recorded and ends the turn with a penalty\ndraw, so it is answered 200 with the rule broken and the new state. A malformed\nor stale request costs nothing and keeps its error status.",
         "operationId": "play_activity_game_api_chatrooms__chatroom_id__activity_game_plays_post",
         "parameters": [
           {
@@ -22791,7 +23105,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GameStateOut"
+                  "$ref": "#/components/schemas/GamePlayOutcomeOut"
                 }
               }
             },
@@ -22809,6 +23123,53 @@
           }
         },
         "summary": "Play Activity Game",
+        "tags": [
+          "activity-games"
+        ]
+      }
+    },
+    "/api/chatrooms/{chatroom_id}/activity-game/staging": {
+      "put": {
+        "description": "Show the room the arrangement the caller is building on their turn ([R30.56]).",
+        "operationId": "put_activity_game_staging_api_chatrooms__chatroom_id__activity_game_staging_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chatroom_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chatroom Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagingIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Request Validation Problem"
+          }
+        },
+        "summary": "Put Activity Game Staging",
         "tags": [
           "activity-games"
         ]

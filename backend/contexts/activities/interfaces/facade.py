@@ -23,8 +23,17 @@ from contexts.activities.application.example_service import (
     InstallReport,
     PlatformExample,
 )
-from contexts.activities.application.game_service import GameService
-from contexts.activities.application.game_view import GameRead, GameView, SeatView, TileView
+from contexts.activities.application.game_service import GameService, PlayResult
+from contexts.activities.application.game_view import (
+    GameRead,
+    GameView,
+    MoveView,
+    SeatView,
+    SetView,
+    StagingView,
+    SummaryView,
+    TileView,
+)
 from contexts.activities.application.group_proposal_service import GroupProposalService
 from contexts.activities.application.observation_aggregates import ObservationAggregateService
 from contexts.activities.application.platform_events import PlatformActivityEvents
@@ -132,8 +141,10 @@ __all__ = [
     "InstallReport",
     "MandalaGrid",
     "MemberGroupRef",
+    "MoveView",
     "PlatformActivityEvent",
     "PlatformExample",
+    "PlayResult",
     "ProposalStateRow",
     "RecentActivityRow",
     "RoomActivityState",
@@ -141,7 +152,10 @@ __all__ = [
     "RoundSubject",
     "RoundSubjectCount",
     "SeatView",
+    "SetView",
+    "StagingView",
     "SubjectKind",
+    "SummaryView",
     "TileView",
     "TimeseriesBucket",
     "ValidationResult",
@@ -816,9 +830,24 @@ class ActivitiesFacade:
         subject_id: uuid.UUID,
         base_version: int,
         table: Sequence[Sequence[int]],
-    ) -> GameView:
+    ) -> PlayResult:
+        """A committed play, or a refused one that already cost the turn: commit either way."""
         return await self._games.play(
             chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version, table=table
+        )
+
+    async def put_game_staging(
+        self,
+        *,
+        chatroom_id: uuid.UUID,
+        subject_id: uuid.UUID,
+        base_version: int,
+        sets: Sequence[Sequence[int]],
+        loose: Sequence[int],
+    ) -> tuple[uuid.UUID, int]:
+        """Show the room what the player on turn is arranging; ``(activation id, version)``."""
+        return await self._games.put_staging(
+            chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version, sets=sets, loose=loose
         )
 
     async def draw_game(

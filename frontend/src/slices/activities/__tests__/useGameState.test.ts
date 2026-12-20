@@ -223,9 +223,11 @@ describe('arranging', () => {
 describe('sending a play', () => {
   it('sends the whole staged table on the version it was built on and adopts the answer', async () => {
     const { game } = await mountComposable()
-    playMock.mockResolvedValue(
-      buildGameState({ version: 4, seat: 2, table: [[{ id: 10, value: '木' }, { id: 11, value: '木' }, { id: 2, value: '木' }]], my_rack: [] }),
-    )
+    playMock.mockResolvedValue({
+      accepted: true,
+      rejection: null,
+      state: buildGameState({ version: 4, seat: 2, table: [[{ id: 10, value: '木' }, { id: 11, value: '木' }, { id: 2, value: '木' }]], my_rack: [] }),
+    })
     game.select(2)
     game.addToSet(0)
 
@@ -246,7 +248,26 @@ describe('sending a play', () => {
     expect(playMock).not.toHaveBeenCalled()
   })
 
-  it('keeps the arrangement and names the set the server blamed', async () => {
+  it('adopts the state after a play that broke a rule and says the turn was lost', async () => {
+    const { game } = await mountComposable()
+    playMock.mockResolvedValue({
+      accepted: false,
+      rejection: { code: 'activities/game-invalid-set', set_index: 0 },
+      state: buildGameState({ version: 4, seat: 2 }),
+    })
+    game.select(2)
+    game.addToSet(0)
+
+    await game.play()
+
+    expect(game.errorKey.value).toBe('invalidSet')
+    expect(game.penalised.value).toBe(true)
+    expect(game.state.value?.version).toBe(4)
+    expect(game.myTurn.value).toBe(false)
+    expect(game.refreshedNotice.value).toBe(false)
+  })
+
+  it('keeps the arrangement and names the set a refused request blamed', async () => {
     const { game } = await mountComposable()
     playMock.mockRejectedValue(problem('activities/game-invalid-set', { set_index: 0 }))
     game.select(2)

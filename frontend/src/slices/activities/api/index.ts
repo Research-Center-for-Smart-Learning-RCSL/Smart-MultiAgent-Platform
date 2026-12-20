@@ -24,6 +24,7 @@ import type {
   ActivityTypeRegisteredOut,
   ActivityTypeUpdateIn,
   ActivityValidatorOut,
+  GamePlayOutcomeOut,
   GameStateOut,
   PlatformExampleOut,
 } from '@shared/api-client'
@@ -293,12 +294,14 @@ export async function getActivityGame(chatroomId: string): Promise<GameStateOut>
   return ActivityGamesService.getActivityGameApiChatroomsChatroomIdActivityGameGet({ chatroomId })
 }
 
-/** Propose the whole next table, as sets of tile ids, built on `baseVersion`. */
+/** Propose the whole next table, as sets of tile ids, built on `baseVersion`.
+ *  A table that breaks a rule of the game is answered, not thrown: it has already
+ *  cost the turn, and the outcome carries the rule and the state after it. */
 export async function playActivityGame(
   chatroomId: string,
   baseVersion: number,
   table: number[][],
-): Promise<GameStateOut> {
+): Promise<GamePlayOutcomeOut> {
   return ActivityGamesService.playActivityGameApiChatroomsChatroomIdActivityGamePlaysPost({
     chatroomId,
     requestBody: { base_version: baseVersion, table },

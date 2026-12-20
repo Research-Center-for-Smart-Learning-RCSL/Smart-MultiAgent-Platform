@@ -298,6 +298,21 @@ async def dispatch_game_updated(chatroom_id: uuid.UUID, activation_id: uuid.UUID
         _log.error("realtime publish failed for game of activation %s", activation_id, exc_info=True)
 
 
+async def dispatch_game_staged(chatroom_id: uuid.UUID, activation_id: uuid.UUID, version: int) -> None:
+    """Tell a room that the player on turn changed what they are arranging.
+
+    Ids and the version only, for the reason :func:`dispatch_game_updated` gives: the
+    arrangement itself is read back through the game read, which fills in faces.
+    """
+    try:
+        await Publisher(room_channel(chatroom_id)).emit(
+            "activity.game.staged",
+            {"activation_id": str(activation_id), "version": version},
+        )
+    except Exception:
+        _log.error("realtime publish failed for staging of activation %s", activation_id, exc_info=True)
+
+
 async def dispatch_group_proposal_expired(
     chatroom_id: uuid.UUID, proposal_id: uuid.UUID, member_group_id: uuid.UUID
 ) -> None:

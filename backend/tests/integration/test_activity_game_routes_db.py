@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -298,6 +298,11 @@ def _legal_table(stored: StoredGame) -> list[list[int]]:
 def _shown_ids(body: dict[str, Any]) -> set[int]:
     shown = {t["id"] for s in body["table"] for t in s}
     shown |= {t["id"] for t in body["my_rack"] or []}
+    for move in body.get("recent_moves", []):
+        shown |= {t["id"] for s in move["added"] + move["removed"] for t in s["tiles"]}
+    staging = body.get("staging")
+    if staging:
+        shown |= {t["id"] for s in staging["sets"] for t in s} | {t["id"] for t in staging["loose"]}
     return shown
 
 
@@ -320,6 +325,7 @@ class TestRead:
             "unit": "component",
             "min_set_size": 2,
             "max_dismantles": None,
+            "max_dismantles_per_turn": None,
             "turn_seconds": 60,
         }
         others = {t for i, hand in enumerate(stored.state.hands) if i != 1 for t in hand} | set(
@@ -408,8 +414,13 @@ class TestWrite:
             {"base_version": 0, "table": table},
         )
         assert response.status_code == 200, response.text
-        body = response.json()
+        outcome = response.json()
+        assert (outcome["accepted"], outcome["rejection"]) == (True, None)
+        body = outcome["state"]
         assert (body["version"], body["seat"], body["turn"]) == (1, 1, 2)
+        assert body["table_forms"]
+        assert all(body["table_forms"])
+        assert [m["kind"] for m in body["recent_moves"]] == ["play"]
         # A component set is unordered, so it comes back in its canonical (sorted) form.
         assert [[t["id"] for t in s] for s in body["table"]] == [sorted(s) for s in table]
         assert emitted == [(room.chatroom_id, room.activation_id, 1)]
@@ -473,14 +484,16 @@ class TestWrite:
         assert response.json()["type"].endswith("activities/game-version-conflict")
         assert emitted == []
 
-    async def test_a_rejected_set_names_which_set_and_changes_nothing(
+    async def test_a_rule_broken_names_the_set_and_costs_the_turn(
         self,
         sessionmaker: async_sessionmaker[AsyncSession],
         room: GameRoom,
         emitted: list[tuple[uuid.UUID, uuid.UUID, int]],
     ) -> None:
+        """AC-6 over HTTP: 200 with the rule, a penalty draw, a recorded attempt."""
         stored = await _stored(sessionmaker, room)
-        rack = list(stored.state.hands[stored.state.seat])
+        seat = stored.state.seat
+        rack = list(stored.state.hands[seat])
         response = await _call(
             sessionmaker,
             room.guest(_mover(stored)),
@@ -488,9 +501,36 @@ class TestWrite:
             f"{room.url}/plays",
             {"base_version": 0, "table": [rack[:1]]},
         )
+        assert response.status_code == 200, response.text
+        outcome = response.json()
+        assert outcome["accepted"] is False
+        assert outcome["rejection"] == {"code": "activities/game-set-too-small", "set_index": 0}
+        assert (outcome["state"]["version"], outcome["state"]["seat"]) == (1, (seat + 1) % 3)
+        assert outcome["state"]["recent_moves"][-1]["penalty"] is True
+        assert emitted == [(room.chatroom_id, room.activation_id, 1)]
+        after = await _stored(sessionmaker, room)
+        assert len(after.state.hands[seat]) == len(rack) + 1
+        async with sessionmaker() as session:
+            counts = await GameRepository(session).move_counts(after.id)
+        assert (counts.penalties, counts.refused) == (1, 1)
+
+    async def test_a_tile_from_another_rack_is_refused_and_costs_nothing(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        room: GameRoom,
+        emitted: list[tuple[uuid.UUID, uuid.UUID, int]],
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        other = stored.state.hands[(stored.state.seat + 1) % 3][0]
+        response = await _call(
+            sessionmaker,
+            room.guest(_mover(stored)),
+            "POST",
+            f"{room.url}/plays",
+            {"base_version": 0, "table": [[other]]},
+        )
         assert response.status_code == 422
-        assert response.json()["type"].endswith("activities/game-set-too-small")
-        assert response.json()["set_index"] == 0
+        assert response.json()["type"].endswith("activities/game-tile-not-in-rack")
         assert emitted == []
         assert (await _stored(sessionmaker, room)).state == stored.state
 
@@ -669,7 +709,10 @@ class TestAWholeRound:
                     sessionmaker, mover, "POST", f"{room.url}/draws", {"base_version": version}
                 )
             assert response.status_code == 200, response.text
-            assert response.json()["version"] == version + 1
+            body = response.json()
+            state = body.get("state", body)
+            assert state["version"] == version + 1
+            assert body.get("accepted", True) is True
             turns += 1
 
         final = await _stored(sessionmaker, room)
@@ -690,6 +733,10 @@ class TestAWholeRound:
             read = await _call(sessionmaker, room.guest(guest), "GET", room.url)
             assert read.status_code == 200
             assert read.json()["status"] == "finished"
+            summary = read.json()["summary"]
+            assert summary["turns"] == final.state.turn
+            assert summary["plays"] + summary["draws"] + summary["passes"] == turns
+            assert summary["tiles_left"] == sum(len(h) for h in final.state.hands)
 
 
 class TestNothingPrivateLeaves:
@@ -1030,3 +1077,94 @@ class TestTurnSubmissions:
                     producer_is_guest=True,
                 )
         assert await _submissions(sessionmaker, room) == []
+
+
+class _MemoryStaging:
+    stored: ClassVar[dict[uuid.UUID, Any]] = {}
+
+    async def put(self, game_id: uuid.UUID, staging: Any, *, turn_seconds: int) -> bool:
+        self.stored[game_id] = staging
+        return True
+
+    async def get(self, game_id: uuid.UUID) -> Any:
+        return self.stored.get(game_id)
+
+
+class TestStagingRoute:
+    """AC-7: only the mover's own or table tiles, ids-only broadcast, faces on read."""
+
+    @pytest.fixture(autouse=True)
+    def _memory(self) -> Any:
+        _MemoryStaging.stored = {}
+        staged: list[tuple[uuid.UUID, uuid.UUID, int]] = []
+
+        async def _emit(chatroom_id: uuid.UUID, activation_id: uuid.UUID, version: int) -> None:
+            staged.append((chatroom_id, activation_id, version))
+
+        with (
+            patch.object(game_service, "GameStagingStore", new=_MemoryStaging),
+            patch.object(game_routes, "dispatch_game_staged", new=_emit),
+        ):
+            yield staged
+
+    async def test_the_mover_stages_and_every_reader_sees_it_with_faces(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom, _memory: Any
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        tile = stored.state.hands[stored.state.seat][0]
+        response = await _call(
+            sessionmaker,
+            room.guest(_mover(stored)),
+            "PUT",
+            f"{room.url}/staging",
+            {"base_version": 0, "sets": [[tile]], "loose": []},
+        )
+        assert response.status_code == 204, response.text
+        assert _memory == [(room.chatroom_id, room.activation_id, 0)]
+        other = room.guest(stored.seats[(stored.state.seat + 1) % 3].subject_id)
+        for reader in (other, room.owner):
+            body = (await _call(sessionmaker, reader, "GET", room.url)).json()
+            assert body["staging"] == {
+                "seat": stored.state.seat,
+                "sets": [[{"id": tile, "value": stored.state.tiles[tile]}]],
+                "loose": [],
+            }
+        hidden = {t for hand in stored.state.hands for t in hand} - {tile}
+        assert not _shown_ids((await _call(sessionmaker, room.owner, "GET", room.url)).json()) & hidden
+
+    async def test_what_the_room_may_not_be_shown_is_refused(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom, _memory: Any
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        mover = room.guest(_mover(stored))
+        waiting = room.guest(stored.seats[(stored.state.seat + 1) % 3].subject_id)
+        others = stored.state.hands[(stored.state.seat + 1) % 3]
+        own = stored.state.hands[stored.state.seat]
+        cases = [
+            (waiting, {"base_version": 0, "sets": [[others[0]]], "loose": []}, 409),
+            (mover, {"base_version": 3, "sets": [], "loose": []}, 409),
+            (mover, {"base_version": 0, "sets": [[others[0]]], "loose": []}, 422),
+            (mover, {"base_version": 0, "sets": [[own[0]]], "loose": [own[0]]}, 422),
+            (mover, {"base_version": 0, "sets": [], "loose": [], "x": 1}, 422),
+            (room.owner, {"base_version": 0, "sets": [], "loose": []}, 403),
+            (room.outsider, {"base_version": 0, "sets": [], "loose": []}, 404),
+        ]
+        for principal, body, expected in cases:
+            response = await _call(sessionmaker, principal, "PUT", f"{room.url}/staging", body)
+            assert response.status_code == expected, (body, response.text)
+        assert _memory == []
+        assert _MemoryStaging.stored == {}
+
+    async def test_staging_has_its_own_rate_budget(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom, _doubles: AsyncMock
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        mover = _mover(stored)
+        await _call(
+            sessionmaker,
+            room.guest(mover),
+            "PUT",
+            f"{room.url}/staging",
+            {"base_version": 0, "sets": [], "loose": []},
+        )
+        assert _doubles.await_args.kwargs["key"] == f"rl:activity-game-staging:{mover}"

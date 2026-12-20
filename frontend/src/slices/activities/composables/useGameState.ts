@@ -105,6 +105,8 @@ export interface UseGameState {
   errorKey: Ref<string | null>
   /** The set the server named as the one to blame, if it named one. */
   badSetIndex: Ref<number | null>
+  /** True after this viewer's play broke a rule of the game and cost the turn. */
+  penalised: Ref<boolean>
   /** True once, after this viewer's unsent arrangement was replaced by a newer table. */
   refreshedNotice: Ref<boolean>
   /** Why the staged table cannot be sent yet. */
@@ -164,6 +166,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   const refreshedNotice = ref(false)
   const errorKey = ref<string | null>(null)
   const badSetIndex = ref<number | null>(null)
+  const penalised = ref(false)
   const pending = ref(false)
   // Set while this viewer's own request is the reason the version moved, so the
   // arrangement they just sent is not announced as a refresh from under them.
@@ -245,19 +248,32 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   }
 
   // ---- sending a move ------------------------------------------------------
-  async function send(request: (game: GameState) => Promise<GameState>): Promise<void> {
+  interface Sent {
+    state: GameState
+    /** Problem code of a rule broken by a play that still cost the turn. */
+    rejected?: string | undefined
+  }
+
+  async function send(request: (game: GameState) => Promise<Sent>): Promise<void> {
     const game = state.value
     if (!game || pending.value) return
     pending.value = true
     errorKey.value = null
     badSetIndex.value = null
+    penalised.value = false
     refreshedNotice.value = false
     // Taken before the request: the answer belongs to the round it was sent in.
     const key = activityKeys.game(chatroomId(), toValue(options.activationId))
     try {
       const next = await request(game)
       ownWrite = true
-      queryClient.setQueryData(key, next)
+      queryClient.setQueryData(key, next.state)
+      if (next.rejected !== undefined) {
+        // The turn is over and the arrangement is gone with it, so there is no set
+        // left to point at: the message names the rule and that a tile was drawn.
+        errorKey.value = ERROR_KEYS[next.rejected] ?? 'generic'
+        penalised.value = true
+      }
     } catch (err) {
       errorKey.value = gameErrorKey(err)
       const blame = err instanceof ApiError ? err.extra.set_index : undefined
@@ -274,12 +290,15 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   async function play(): Promise<void> {
     const s = staging.value
     if (!canPlay.value || !s) return
-    await send((game) => playActivityGame(chatroomId(), game.version, toProposal(s)))
+    await send(async (game) => {
+      const outcome = await playActivityGame(chatroomId(), game.version, toProposal(s))
+      return { state: outcome.state, rejected: outcome.rejection?.code }
+    })
   }
 
   async function draw(): Promise<void> {
     if (!canArrange.value) return
-    await send((game) => drawActivityGame(chatroomId(), game.version))
+    await send(async (game) => ({ state: await drawActivityGame(chatroomId(), game.version) }))
   }
 
   // ---- the clock -----------------------------------------------------------
@@ -334,6 +353,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     pending,
     errorKey,
     badSetIndex,
+    penalised,
     refreshedNotice,
     hint,
     changed,

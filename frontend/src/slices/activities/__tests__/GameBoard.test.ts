@@ -189,14 +189,16 @@ describe('out of turn', () => {
 describe('arranging and playing', () => {
   it('builds a play from selected tiles and sends the whole table on the version it was built on', async () => {
     const w = await mountBoard()
-    playMock.mockResolvedValue(
-      buildGameState({
+    playMock.mockResolvedValue({
+      accepted: true,
+      rejection: null,
+      state: buildGameState({
         version: 4,
         seat: 2,
         table: [[{ id: 10, value: '木' }, { id: 11, value: '木' }, { id: 2, value: '木' }]],
         my_rack: [{ id: 1, value: '亻' }, { id: 3, value: '日' }, { id: 4, value: '月' }],
       }),
-    )
+    })
 
     await rackTile(w, 'Tile 木').trigger('click')
     expect(rackTile(w, 'Tile 木').attributes('aria-pressed')).toBe('true')

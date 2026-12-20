@@ -5,6 +5,7 @@ from contexts.activities.domain.game.deck import Deal, generate_deal, partition_
 from contexts.activities.domain.game.engine import (
     PENALISED_RULE_ERRORS,
     canonical_set,
+    check_staging,
     draw,
     expire_turns,
     finish,
@@ -58,6 +59,7 @@ __all__ = [
     "assert_game_type_shape",
     "build_turn_payload",
     "canonical_set",
+    "check_staging",
     "draw",
     "expire_turns",
     "finish",

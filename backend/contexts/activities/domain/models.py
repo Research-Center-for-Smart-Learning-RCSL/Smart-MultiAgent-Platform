@@ -840,6 +840,26 @@ class ResearchExportGameMove:
     added: tuple[tuple[str, ...], ...]
     removed: tuple[tuple[str, ...], ...]
     created_at: dt.datetime
+    penalty: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchExportGameAttempt:
+    """One play refused for a rule of the game ([R30.53]).
+
+    ``proposed`` is the whole table the player proposed, as face values. It holds
+    tiles already on the table and tiles the player chose to place from their own
+    rack: the engine refuses a proposal naming any other tile before a rule of the
+    game is checked, so no such proposal is ever recorded.
+    """
+
+    n: int
+    seat: int
+    turn: int
+    code: str
+    set_index: int | None
+    proposed: tuple[tuple[str, ...], ...]
+    created_at: dt.datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -865,6 +885,9 @@ class ResearchExportGame:
     #: one its messages carry, so one code joins the game to the transcript.
     seats: tuple[tuple[uuid.UUID, bool], ...]
     moves: tuple[ResearchExportGameMove, ...]
+    deal_set: str | None = None
+    deal: str | None = None
+    attempts: tuple[ResearchExportGameAttempt, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

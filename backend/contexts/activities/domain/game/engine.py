@@ -18,6 +18,7 @@ from contexts.activities.domain.game.errors import (
     GameConfigInvalid,
     GameFinished,
     GameNotYourTurn,
+    GameRuleError,
     GameVersionConflict,
     InvalidSet,
     NoTilePlayed,
@@ -150,7 +151,7 @@ def draw(state: GameState, *, seat: int, base_version: int, now: dt.datetime) ->
 # ([R30.51]). Every other refusal is about the request itself (a stale version, a
 # tile the player does not hold, a table tile left out), which the board prevents
 # and a race can cause, so it costs nothing.
-PENALISED_RULE_ERRORS: tuple[type[Exception], ...] = (
+PENALISED_RULE_ERRORS: tuple[type[GameRuleError], ...] = (
     InvalidSet,
     SetTooSmall,
     SetTooLarge,
@@ -162,6 +163,35 @@ def penalty_draw(state: GameState, *, seat: int, base_version: int, now: dt.date
     """End the turn of a player whose play was refused, as a draw marked as a penalty."""
     _guard(state, seat, base_version)
     return _draw_turn(state, automatic=False, next_turn_starts=now, penalty=True)
+
+
+def check_staging(
+    state: GameState,
+    *,
+    seat: int,
+    base_version: int,
+    sets: Sequence[Sequence[int]],
+    loose: Sequence[int],
+) -> None:
+    """Refuse an arrangement the room must not be shown ([R30.52], [R30.56]).
+
+    Only the seat on turn, at the current version, and only tiles on the table or in
+    that seat's rack, each once: the room then sees nothing the player could not put
+    on the table themselves. Nothing about the sets is judged; an arrangement in
+    progress is incomplete by definition.
+    """
+    _guard(state, seat, base_version)
+    allowed = {t for tiles in state.table for t in tiles} | set(state.hands[seat])
+    seen: set[int] = set()
+    for index, tiles in enumerate((*sets, loose)):
+        for tile in tiles:
+            if not 0 <= tile < len(state.tiles):
+                raise UnknownTile(set_index=index)
+            if tile in seen:
+                raise DuplicateTile(set_index=index)
+            if tile not in allowed:
+                raise TileNotInRack(set_index=index)
+            seen.add(tile)
 
 
 def expire_turns(state: GameState, *, now: dt.datetime) -> tuple[GameState, tuple[Move, ...]]:

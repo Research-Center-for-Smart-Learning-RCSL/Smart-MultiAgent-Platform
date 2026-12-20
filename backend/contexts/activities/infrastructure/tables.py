@@ -428,6 +428,9 @@ activity_games = sa.Table(
     sa.Column("passes_in_row", sa.Integer, nullable=False, server_default=sa.text("0")),
     sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
     sa.Column("finished_at", sa.TIMESTAMP(timezone=True), nullable=True),
+    # Migration 0117: the fixed deal the game was dealt from, both null for a random deal.
+    sa.Column("deal_set", sa.Text, nullable=True),
+    sa.Column("deal", sa.Text, nullable=True),
 )
 
 activity_game_hands = sa.Table(
@@ -466,5 +469,27 @@ activity_game_moves = sa.Table(
     sa.Column("added", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
     sa.Column("removed", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
     sa.Column("placed", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
+    sa.Column("penalty", sa.Boolean, nullable=False, server_default=sa.text("false")),
+)
+
+# Plays refused for a rule of the game ([R30.53]), migration 0117. ``proposed`` holds
+# only tiles already on the table or chosen from the rack for it.
+activity_game_attempts = sa.Table(
+    "activity_game_attempts",
+    metadata,
+    sa.Column(
+        "game_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_games.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("n", sa.Integer, primary_key=True),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("turn", sa.Integer, nullable=False),
+    sa.Column("seat", sa.Integer, nullable=False),
+    sa.Column("proposed", pg.JSONB, nullable=False),
+    sa.Column("code", sa.Text, nullable=False),
+    sa.Column("set_index", sa.Integer, nullable=True),
     sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
 )

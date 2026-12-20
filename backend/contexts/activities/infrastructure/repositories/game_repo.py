@@ -26,7 +26,11 @@ from contexts.activities.domain.game import (
     parse_game_config,
 )
 from contexts.activities.domain.game.errors import GameVersionConflict
-from contexts.activities.domain.models import ResearchExportGame, ResearchExportGameMove
+from contexts.activities.domain.models import (
+    ResearchExportGame,
+    ResearchExportGameAttempt,
+    ResearchExportGameMove,
+)
 from contexts.activities.infrastructure import tables as t
 from shared_kernel.auth.clients import now
 from shared_kernel.db.rowcount import rowcount
@@ -34,6 +38,7 @@ from shared_kernel.db.rowcount import rowcount
 _GAME = t.activity_games
 _HANDS = t.activity_game_hands
 _MOVES = t.activity_game_moves
+_ATTEMPTS = t.activity_game_attempts
 _SESSIONS = t.activity_sessions
 _ACTIVATIONS = t.activity_activations
 _TYPES = t.activity_types
@@ -59,6 +64,8 @@ class StoredGame:
     seed: int
     created_at: dt.datetime
     finished_at: dt.datetime | None
+    deal_set: str | None = None
+    deal: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +79,19 @@ class StoredMove:
     removed: tuple[tuple[int, ...], ...]
     placed: int
     created_at: dt.datetime
+    penalty: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class MoveCounts:
+    """How a game was played, for the end-of-game summary ([R30.56])."""
+
+    plays: int
+    draws: int
+    passes: int
+    automatic: int
+    penalties: int
+    refused: int
 
 
 def _sets(raw: Any) -> tuple[tuple[int, ...], ...]:
@@ -91,6 +111,8 @@ class GameRepository:
         config: dict[str, Any],
         lexicon_version: str,
         seed: int,
+        deal_set: str | None = None,
+        deal: str | None = None,
     ) -> uuid.UUID:
         """Insert a game and its roster. One game per activation (a unique), so a
         second insert for the same activation is an ``IntegrityError`` and not a
@@ -104,6 +126,8 @@ class GameRepository:
                 config=config,
                 lexicon_version=lexicon_version,
                 seed=seed,
+                deal_set=deal_set,
+                deal=deal,
                 tiles=list(state.tiles),
                 pile=list(state.pile),
                 table_sets=[list(s) for s in state.table],
@@ -180,6 +204,8 @@ class GameRepository:
             seed=game.seed,
             created_at=game.created_at,
             finished_at=game.finished_at,
+            deal_set=game.deal_set,
+            deal=game.deal,
         )
 
     async def save(self, stored: StoredGame, state: GameState) -> None:
@@ -236,9 +262,78 @@ class GameRepository:
                     "added": [list(s) for s in move.added],
                     "removed": [list(s) for s in move.removed],
                     "placed": move.placed,
+                    "penalty": move.penalty,
                 }
                 for i, move in enumerate(moves)
             ],
+        )
+
+    async def record_attempt(
+        self,
+        game_id: uuid.UUID,
+        *,
+        version: int,
+        turn: int,
+        seat: int,
+        proposed: Sequence[Sequence[int]],
+        code: str,
+        set_index: int | None,
+    ) -> None:
+        """Append a refused play. The caller holds the game row lock, which is what
+        makes the next number safe to take as one more than the last."""
+        last = (
+            await self._db.execute(
+                sa.select(sa.func.coalesce(sa.func.max(_ATTEMPTS.c.n), 0)).where(
+                    _ATTEMPTS.c.game_id == game_id
+                )
+            )
+        ).scalar_one()
+        await self._db.execute(
+            _ATTEMPTS.insert().values(
+                game_id=game_id,
+                n=int(last) + 1,
+                version=version,
+                turn=turn,
+                seat=seat,
+                proposed=[[int(t_) for t_ in s] for s in proposed],
+                code=code,
+                set_index=set_index,
+            )
+        )
+
+    async def recent_moves(self, game_id: uuid.UUID, *, limit: int) -> list[StoredMove]:
+        """The last ``limit`` committed turns, oldest first."""
+        rows = (
+            await self._db.execute(
+                sa.select(_MOVES).where(_MOVES.c.game_id == game_id).order_by(_MOVES.c.n.desc()).limit(limit)
+            )
+        ).all()
+        return [_stored_move(r) for r in reversed(rows)]
+
+    async def move_counts(self, game_id: uuid.UUID) -> MoveCounts:
+        kinds = (
+            await self._db.execute(
+                sa.select(
+                    sa.func.count().filter(_MOVES.c.kind == "play"),
+                    sa.func.count().filter(sa.and_(_MOVES.c.kind == "draw", sa.not_(_MOVES.c.penalty))),
+                    sa.func.count().filter(_MOVES.c.kind == "pass"),
+                    sa.func.count().filter(_MOVES.c.automatic),
+                    sa.func.count().filter(_MOVES.c.penalty),
+                ).where(_MOVES.c.game_id == game_id)
+            )
+        ).one()
+        refused = (
+            await self._db.execute(
+                sa.select(sa.func.count()).select_from(_ATTEMPTS).where(_ATTEMPTS.c.game_id == game_id)
+            )
+        ).scalar_one()
+        return MoveCounts(
+            plays=int(kinds[0]),
+            draws=int(kinds[1]),
+            passes=int(kinds[2]),
+            automatic=int(kinds[3]),
+            penalties=int(kinds[4]),
+            refused=int(refused),
         )
 
     async def list_for_research_export(
@@ -273,6 +368,8 @@ class GameRepository:
                     _GAME.c.tiles,
                     _GAME.c.created_at,
                     _GAME.c.finished_at,
+                    _GAME.c.deal_set,
+                    _GAME.c.deal,
                     _ACTIVATIONS.c.chatroom_id,
                     _TYPES.c.key.label("type_key"),
                 )
@@ -324,6 +421,28 @@ class GameRepository:
                     added=tuple(tuple(face[int(i)] for i in s) for s in m.added),
                     removed=tuple(tuple(face[int(i)] for i in s) for s in m.removed),
                     created_at=m.created_at,
+                    penalty=m.penalty,
+                )
+            )
+        attempt_rows = (
+            await self._db.execute(
+                sa.select(_ATTEMPTS)
+                .where(_ATTEMPTS.c.game_id.in_(game_ids))
+                .order_by(_ATTEMPTS.c.game_id, _ATTEMPTS.c.n)
+            )
+        ).all()
+        attempts: dict[uuid.UUID, list[ResearchExportGameAttempt]] = {}
+        for a in attempt_rows:
+            face = faces[a.game_id]
+            attempts.setdefault(a.game_id, []).append(
+                ResearchExportGameAttempt(
+                    n=a.n,
+                    seat=a.seat,
+                    turn=a.turn,
+                    code=a.code,
+                    set_index=a.set_index,
+                    proposed=tuple(tuple(face[int(i)] for i in s) for s in a.proposed),
+                    created_at=a.created_at,
                 )
             )
         return [
@@ -341,6 +460,9 @@ class GameRepository:
                 finished_at=g.finished_at,
                 seats=tuple(seats.get(g.id, ())),
                 moves=tuple(moves.get(g.id, ())),
+                deal_set=g.deal_set,
+                deal=g.deal,
+                attempts=tuple(attempts.get(g.id, ())),
             )
             for g in games
         ]
@@ -349,20 +471,22 @@ class GameRepository:
         rows = (
             await self._db.execute(sa.select(_MOVES).where(_MOVES.c.game_id == game_id).order_by(_MOVES.c.n))
         ).all()
-        return [
-            StoredMove(
-                n=r.n,
-                seat=r.seat,
-                turn=r.turn,
-                kind=r.kind,
-                automatic=r.automatic,
-                added=_sets(r.added),
-                removed=_sets(r.removed),
-                placed=r.placed,
-                created_at=r.created_at,
-            )
-            for r in rows
-        ]
+        return [_stored_move(r) for r in rows]
 
 
-__all__ = ["GameRepository", "Participant", "StoredGame", "StoredMove"]
+def _stored_move(r: Any) -> StoredMove:
+    return StoredMove(
+        n=r.n,
+        seat=r.seat,
+        turn=r.turn,
+        kind=r.kind,
+        automatic=r.automatic,
+        added=_sets(r.added),
+        removed=_sets(r.removed),
+        placed=r.placed,
+        created_at=r.created_at,
+        penalty=r.penalty,
+    )
+
+
+__all__ = ["GameRepository", "MoveCounts", "Participant", "StoredGame", "StoredMove"]

@@ -18,6 +18,7 @@ import logging
 from pathlib import Path
 from typing import Protocol
 
+from contexts.activities.application.game_deals import SHARED_DEALS
 from contexts.activities.domain.game import Lexicon
 from contexts.activities.domain.game.errors import LexiconInvalid, LexiconUnavailable
 from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack
@@ -62,8 +63,12 @@ SHARED_LEXICONS = DirectoryLexiconProvider(None)
 
 
 def configure_lexicon_directory(directory: Path | None) -> None:
-    """Point the shared provider at the deployment's pack directory; ``None`` means none."""
+    """Point the shared providers at the deployment's pack directory; ``None`` means none.
+
+    Deal sets live in its ``deals`` subdirectory, so this configures them too.
+    """
     SHARED_LEXICONS.set_directory(directory)
+    SHARED_DEALS.set_directory(directory)
 
 
 def _stamp(directory: Path, key: str) -> tuple[int, int]:

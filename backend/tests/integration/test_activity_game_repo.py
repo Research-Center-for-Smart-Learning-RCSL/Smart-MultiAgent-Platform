@@ -617,3 +617,178 @@ class TestResearchExport:
             assert not await repo.list_for_research_export(chatroom_ids=[table.room], created_after=after)
             assert await repo.list_for_research_export(chatroom_ids=[table.room], created_before=after)
             assert not await repo.list_for_research_export(chatroom_ids=[table.room], created_before=before)
+
+
+class TestPhase2Records:
+    """0117: deal names, penalty draws and refused plays, stored and projected.
+
+    AC-6, AC-8 and AC-10 of docs/tasks/2026-12-20-chinese-rummy-phase2-rules-and-board.
+    """
+
+    async def test_the_deal_is_stored_and_read_back(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        state, config = _state()
+        async with sessionmaker() as session:
+            await GameRepository(session).create(
+                activation_id=table.activation_id,
+                state=state,
+                session_ids=table.sessions,
+                config=config,
+                lexicon_version="fixture-1",
+                seed=7,
+                deal_set="rummy-c",
+                deal="c01",
+            )
+            await session.commit()
+        async with sessionmaker() as session:
+            stored = await GameRepository(session).get_by_activation(table.activation_id)
+        assert stored is not None
+        assert (stored.deal_set, stored.deal) == ("rummy-c", "c01")
+
+    async def test_a_deal_set_without_a_deal_is_refused(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        async with sessionmaker() as session:
+            await _create(session, table)
+            await session.commit()
+        async with sessionmaker() as session:
+            with pytest.raises(IntegrityError):
+                await session.execute(
+                    at.activity_games.update()
+                    .where(at.activity_games.c.activation_id == table.activation_id)
+                    .values(deal_set="rummy-c")
+                )
+
+    async def test_moves_carry_the_penalty_and_the_log_reads_the_latest(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        async with sessionmaker() as session:
+            stored, _ = await _create(session, table)
+            repo = GameRepository(session)
+            moves = [
+                Move(kind=MoveKind.DRAW, seat=i % 3, turn=i + 1, automatic=False, penalty=i == 1)
+                for i in range(4)
+            ]
+            await repo.append_moves(stored.id, 1, moves)
+            await session.commit()
+        async with sessionmaker() as session:
+            repo = GameRepository(session)
+            recent = await repo.recent_moves(stored.id, limit=3)
+            counts = await repo.move_counts(stored.id)
+        assert [(m.n, m.penalty) for m in recent] == [(2, True), (3, False), (4, False)]
+        assert (counts.draws, counts.penalties, counts.plays, counts.refused) == (3, 1, 0, 0)
+
+    async def test_refused_plays_are_numbered_counted_and_cascade(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        async with sessionmaker() as session:
+            stored, state = await _create(session, table)
+            repo = GameRepository(session)
+            for version in (0, 1):
+                await repo.record_attempt(
+                    stored.id,
+                    version=version,
+                    turn=version + 1,
+                    seat=0,
+                    proposed=[[state.hands[0][0]]],
+                    code="activities/game-set-too-small",
+                    set_index=0,
+                )
+            await session.commit()
+        async with sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    sa.select(at.activity_game_attempts.c.n, at.activity_game_attempts.c.version)
+                    .where(at.activity_game_attempts.c.game_id == stored.id)
+                    .order_by(at.activity_game_attempts.c.n)
+                )
+            ).all()
+            assert [tuple(r) for r in rows] == [(1, 0), (2, 1)]
+            assert (await GameRepository(session).move_counts(stored.id)).refused == 2
+            await session.execute(
+                at.activity_activations.delete().where(at.activity_activations.c.id == table.activation_id)
+            )
+            await session.commit()
+        async with sessionmaker() as session:
+            left = (
+                await session.execute(
+                    sa.select(sa.func.count())
+                    .select_from(at.activity_game_attempts)
+                    .where(at.activity_game_attempts.c.game_id == stored.id)
+                )
+            ).scalar_one()
+        assert left == 0
+
+    async def test_the_export_carries_the_deal_penalties_and_refused_tiles_as_faces(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        state, config = _state()
+        async with sessionmaker() as session:
+            repo = GameRepository(session)
+            await repo.create(
+                activation_id=table.activation_id,
+                state=state,
+                session_ids=table.sessions,
+                config=config,
+                lexicon_version="fixture-1",
+                seed=7,
+                deal_set="rummy-c",
+                deal="c01",
+            )
+            stored = await repo.get_by_activation(table.activation_id)
+            assert stored is not None
+            proposed = state.hands[0][:1]
+            await repo.record_attempt(
+                stored.id,
+                version=0,
+                turn=1,
+                seat=0,
+                proposed=[list(proposed)],
+                code="activities/game-set-too-small",
+                set_index=0,
+            )
+            await repo.append_moves(
+                stored.id, 1, [Move(kind=MoveKind.DRAW, seat=0, turn=1, automatic=False, penalty=True)]
+            )
+            await session.commit()
+        async with sessionmaker() as session:
+            (game,) = await GameRepository(session).list_for_research_export(chatroom_ids=[table.room])
+        assert (game.deal_set, game.deal) == ("rummy-c", "c01")
+        assert [m.penalty for m in game.moves] == [True]
+        (attempt,) = game.attempts
+        assert (attempt.n, attempt.seat, attempt.turn, attempt.code, attempt.set_index) == (
+            1,
+            0,
+            1,
+            "activities/game-set-too-small",
+            0,
+        )
+        assert attempt.proposed == ((state.tiles[proposed[0]],),)
+
+
+class TestPenalisedPlayCommits:
+    """AC-6 end to end: the attempt, the penalty draw and the turn record commit together."""
+
+    async def test_a_refused_play_is_committed_as_a_penalty(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        mover = await TestConcurrentTurns()._start(sessionmaker, table)
+        async with sessionmaker() as session:
+            stored = await GameRepository(session).get_by_activation(table.activation_id)
+            assert stored is not None
+            lone = stored.state.hands[stored.state.seat][0]
+            result = await TestConcurrentTurns._service(session, table).play(
+                chatroom_id=table.room, subject_id=mover, base_version=0, table=[[lone]]
+            )
+            await session.commit()
+        assert result.rejection is not None
+        async with sessionmaker() as session:
+            repo = GameRepository(session)
+            after = await repo.get_by_activation(table.activation_id)
+            assert after is not None
+            moves = await repo.list_moves(after.id)
+            counts = await repo.move_counts(after.id)
+        assert after.state.version == 1
+        assert [(m.kind, m.penalty) for m in moves] == [("draw", True)]
+        assert counts.refused == 1

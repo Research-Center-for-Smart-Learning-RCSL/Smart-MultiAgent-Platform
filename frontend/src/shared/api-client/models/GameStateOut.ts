@@ -3,7 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { GameRulesOut } from './GameRulesOut';
+import type { GameSummaryOut } from './GameSummaryOut';
+import type { MoveOut } from './MoveOut';
 import type { SeatOut } from './SeatOut';
+import type { StagingOut } from './StagingOut';
 import type { TileOut } from './TileOut';
 /**
  * The game as one caller may see it.
@@ -19,11 +22,15 @@ export type GameStateOut = {
     my_rack: (Array<TileOut> | null);
     my_seat: (number | null);
     pile_count: number;
+    recent_moves: Array<MoveOut>;
     rules: GameRulesOut;
     seat: number;
     seats: Array<SeatOut>;
+    staging: (StagingOut | null);
     status: 'active' | 'finished';
+    summary: (GameSummaryOut | null);
     table: Array<Array<TileOut>>;
+    table_forms: Array<Array<string>>;
     turn: number;
     turn_deadline: string;
     version: number;
