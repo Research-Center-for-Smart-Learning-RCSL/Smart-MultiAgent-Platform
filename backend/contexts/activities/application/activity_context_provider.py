@@ -28,7 +28,9 @@ from contexts.activities.domain.models import (
     ActivityType,
     RecentActivityRow,
     RoomActivityState,
+    RoomGameState,
 )
+from contexts.activities.domain.round_brief import MAX_BRIEF_CHARS
 from contexts.activities.domain.subject_code import group_subject_code, outcome_word, subject_code
 from shared_kernel.tokens import estimate_tokens
 
@@ -466,7 +468,9 @@ def _group_ref(group_id: uuid.UUID, names: Mapping[uuid.UUID, str]) -> str:
     return f"{code} {_quoted(name, _GROUP_NAME_MAX)}" if name else code
 
 
-def _activity_line(activation: ActivityActivation, activity_type: ActivityType | None) -> str:
+def _activity_line(
+    activation: ActivityActivation, activity_type: ActivityType | None, *, room_group: bool = False
+) -> str:
     name = _quoted(activity_type.name, _TYPE_NAME_MAX) if activity_type else "(a deleted activity type)"
     try:
         consent = parse_group_config(activity_type.group_config) if activity_type else None
@@ -474,6 +478,12 @@ def _activity_line(activation: ActivityActivation, activity_type: ActivityType |
         consent = None
     if consent is None:
         mode = "individual activity: each participant submits for themselves"
+    elif room_group:
+        mode = (
+            "group activity where the whole room is one group (everyone but the room creator): "
+            f"a proposal is accepted when {consent[0]}/{consent[1]} of the participants pinned "
+            "when it was made approve"
+        )
     else:
         mode = (
             f"group activity: a group's proposal is accepted when {consent[0]}/{consent[1]} "
@@ -484,6 +494,74 @@ def _activity_line(activation: ActivityActivation, activity_type: ActivityType |
     return (
         f"No activity is running. The most recent was {name} ({mode}), "
         f"started at {_ts(activation.created_at)} and ended at {_ts(activation.ended_at)}."
+    )
+
+
+STATE_MAX_GAME_SETS = 20
+_TILE_FACE_MAX = 4
+
+
+def _face(value: str) -> str:
+    return _one_line(value)[:_TILE_FACE_MAX]
+
+
+def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[str]:
+    """The game section of the block: counts and the table, never a rack ([R30.55]).
+
+    Every figure comes from ``RoomGameState``, which has no field a hidden tile could
+    ride in. The faces printed are those of sets already on the shared table, each
+    capped, and the number of sets shown is bounded so a long game cannot crowd out
+    the rest of the block.
+    """
+    joiner = "+" if game.unit == "component" else ""
+    if game.unit == "component":
+        shape = f"a set is the components of one character, at least {game.min_set_size} of them"
+    else:
+        shape = f"a set is the characters of one word in order, at least {game.min_set_size} of them"
+    lines = [f"Game in progress: a cooperative tile game where {shape}. Everyone shares one table."]
+    if game.to_move is not None:
+        left = ""
+        if observed_at is not None:
+            seconds = int((game.turn_deadline - observed_at).total_seconds())
+            left = (
+                f", {seconds} seconds left on the turn clock"
+                if seconds > 0
+                else ", the turn clock has run out and the turn passes on the next read of the game"
+            )
+        lines.append(f"Turn {game.turn}: {subject_code(game.to_move)} to move{left}.")
+    else:
+        reason = (game.end_reason or "unknown").replace("_", " ")
+        lines.append(f"The game has finished ({reason}) after {game.turn} turns.")
+    racks = ", ".join(f"{subject_code(subject)} holds {count}" for subject, count in game.racks)
+    lines.append(
+        f"Tiles in hand (the tiles themselves are private to each player): {racks}. "
+        f"Tiles left to draw: {game.pile_count}."
+    )
+    limits = []
+    if game.max_dismantles_per_turn is not None:
+        limits.append(f"at most {game.max_dismantles_per_turn} in one turn")
+    if game.max_dismantles is not None:
+        limits.append(f"at most {game.max_dismantles} in the whole game")
+    limit = " and ".join(limits) or "no limit"
+    lines.append(f"Sets taken apart so far: {game.dismantles_used} ({limit}).")
+    shown = game.table[:STATE_MAX_GAME_SETS]
+    lines.append(f"Sets on the table ({len(game.table)}):" if game.table else "The table is empty.")
+    lines.extend(f"- {joiner.join(_face(v) for v in tiles)}" for tiles in shown)
+    if len(game.table) > len(shown):
+        lines.append(f"({len(game.table) - len(shown)} more sets not shown.)")
+    return lines
+
+
+def _brief_line(brief: str) -> str:
+    """The round brief as one quoted line ([R30.44]).
+
+    Labelled as text someone wrote, not as server state: the preamble vouches for
+    every other line of this block, and a brief is model- or teacher-authored.
+    Line breaks become `` / `` before ``_one_line`` so they do not just vanish."""
+    text = " / ".join(brief.splitlines())
+    return (
+        "Round brief, as written by whoever started this round and shown to every participant: "
+        f"{_quoted(text, MAX_BRIEF_CHARS + 10)}."
     )
 
 
@@ -525,13 +603,17 @@ def render_activity_state(state: RoomActivityState, *, group_names: Mapping[uuid
     head = [STATE_HEADER, _STATE_PREAMBLE]
     if state.activation is None:
         return "\n".join([*head, STATE_NEVER_RUN])
-    head.append(_activity_line(state.activation, state.activity_type))
+    head.append(_activity_line(state.activation, state.activity_type, room_group=state.room_group))
     if state.activation.status is not ActivationStatus.ACTIVE:
         return "\n".join(head)
+    if state.activation.brief:
+        head.append(_brief_line(state.activation.brief))
     if state.observed_at is not None:
         head.append(_timing_line(state.activation, state.observed_at))
     if is_individual_type(state.activity_type):
         head.append(_progress_line(state))
+    if state.game is not None:
+        head.extend(_game_lines(state.game, state.observed_at))
 
     sections = _state_sections(state, group_names)
     total = sum(len(rows) for _, rows in sections)
@@ -551,6 +633,7 @@ def render_activity_state(state: RoomActivityState, *, group_names: Mapping[uuid
 
 __all__ = [
     "STATE_HEADER",
+    "STATE_MAX_GAME_SETS",
     "STATE_MAX_GROUP_ROWS",
     "STATE_MAX_TOKENS",
     "STATE_NEVER_RUN",

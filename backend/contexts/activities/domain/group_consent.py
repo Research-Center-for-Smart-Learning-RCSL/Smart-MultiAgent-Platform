@@ -91,8 +91,17 @@ def is_individual_only(raw: Any) -> bool:
 
 
 def is_individual_type(activity_type: ActivityType | None) -> bool:
-    """:func:`is_individual_only` for a type that may be gone; a missing type is not individual."""
-    return activity_type is not None and is_individual_only(activity_type.group_config)
+    """:func:`is_individual_only` for a type that may be gone; a missing type is not individual.
+
+    A game type is neither individual nor group ([R30.50]): its submissions are the
+    log of one shared game, so the all-submitted wake and the per-person progress
+    line, which both assume one answer per participant, do not apply to it.
+    """
+    return (
+        activity_type is not None
+        and not activity_type.is_game
+        and is_individual_only(activity_type.group_config)
+    )
 
 
 def _require_int(value: Any, label: str) -> int:

@@ -445,6 +445,16 @@ class ExportSection(BaseSettings):
     pdf_max_messages: int = 5000
 
 
+class GamesSection(BaseSettings):
+    """Deployment data for game activity types ([R30.55])."""
+
+    model_config = SettingsConfigDict(env_prefix="SMAP_GAMES_", extra="ignore")
+
+    # Directory holding the lexicon packs, one ``<key>.json`` each, mounted
+    # read-only at deployment. Empty means no packs: game types cannot start.
+    lexicon_dir: str = ""
+
+
 # ---------- Root ----------
 
 
@@ -480,6 +490,7 @@ class Settings(BaseSettings):
     email: EmailSection = Field(default_factory=EmailSection)
     oauth: OAuthSection = Field(default_factory=OAuthSection)
     provider_probe: ProviderProbeSection = Field(default_factory=ProviderProbeSection)
+    games: GamesSection = Field(default_factory=GamesSection)
 
 
 _EGRESS_DEV_DEFAULT = "0" * 63 + "1"  # known dev sentinel

@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.activity_games import GameRulesOut
 from app.api.v1.deps import (
     PaginationParams,
     assert_project_owner,
@@ -24,7 +25,7 @@ from app.api.v1.deps import (
     is_project_owner_or_admin,
 )
 from app.wiring.alert_reactions import AlertActionKind, record_alert_reaction
-from app.wiring.platform_wakes import dispatch_all_submitted
+from app.wiring.platform_wakes import dispatch_all_submitted, dispatch_submission_received
 from contexts.activities.domain.creativity_judge import JudgeStatus
 from contexts.activities.domain.errors import (
     CreativityScoringInvalid,
@@ -38,6 +39,7 @@ from contexts.activities.domain.models import (
     ActivitySubmission,
     ActivityType,
     ActivityTypeScope,
+    GroupKind,
     GroupProposalResolution,
     GroupProposalTally,
     Keep,
@@ -112,6 +114,9 @@ class ActivityTypeIn(BaseModel):
     # service; the agent's project is checked here, where the agents context is
     # reachable.
     creativity_scoring: dict[str, Any] | None = None
+    # [R30.50]: present exactly when the type is a game. Shape-checked in the
+    # service, like `group_config`, so the platform-install path runs the same rule.
+    game_config: dict[str, Any] | None = None
 
 
 class ActivityTypeUpdateIn(BaseModel):
@@ -143,6 +148,9 @@ class ActivityTypeUpdateIn(BaseModel):
     # service; the agent's project is checked here, where the agents context is
     # reachable.
     creativity_scoring: dict[str, Any] | None = None
+    # Omitted keeps the stored value, so a client that predates the field cannot
+    # turn a game back into a worksheet by resubmitting the form it knows.
+    game_config: dict[str, Any] | None = None
 
 
 class ActivityTypeOut(BaseModel):
@@ -167,6 +175,8 @@ class ActivityTypeOut(BaseModel):
     default_time_limit_minutes: int | None = None
     # Owner-only on read, like `validator_config`: it holds the rubric.
     creativity_scoring: dict[str, Any] | None = None
+    # Not owner-only: it states the rules a participant plays under ([R30.50]).
+    game_config: dict[str, Any] | None = None
 
 
 class ActivityTypeRegisteredOut(ActivityTypeOut):
@@ -204,6 +214,8 @@ class ActivityTypePublicOut(BaseModel):
     # them approving a payload without knowing what carries it. `None` means the
     # type is individual-only, which is what the participant surface branches on.
     group_config: dict[str, Any] | None = None
+    # The rules of a game type, which is what selects the board over the form.
+    game: GameRulesOut | None = None
 
 
 class ActivityValidatorOut(BaseModel):
@@ -220,6 +232,9 @@ class ActivitySessionOpenIn(BaseModel):
 
 class ActivityActivationStartIn(BaseModel):
     activity_type_id: uuid.UUID
+    # [R30.21]: shown to every participant for this round. The length bound here
+    # is a cheap first cut; the service owns the full rule (lines, control chars).
+    brief: str | None = Field(default=None, max_length=400)
 
 
 class ActivityActivationOut(BaseModel):
@@ -246,6 +261,8 @@ class ActivityActivationOut(BaseModel):
     # [R30.46]: snapshotted at start; both null for a round without a limit.
     time_limit_minutes: int | None = None
     deadline_at: str | None = None
+    # [R30.21]: plain text fixed at start; null when the round has none.
+    brief: str | None = None
 
 
 class ActivitySessionOut(BaseModel):
@@ -310,9 +327,13 @@ class ActivitySubmissionOut(BaseModel):
 
 
 class ActivityGroupProposalIn(BaseModel):
+    """``member_group_id`` is the chatroom id when ``group_kind`` is ``room``
+    ([R30.49]): the room group has no Member Group row."""
+
     member_group_id: uuid.UUID
     activity_type_id: uuid.UUID
     payload: dict[str, Any]
+    group_kind: Literal["member_group", "room"] = "member_group"
 
 
 class ActivityGroupVoteIn(BaseModel):
@@ -346,6 +367,7 @@ class ActivityGroupProposalOut(BaseModel):
     activation_id: uuid.UUID
     activity_type_id: uuid.UUID
     member_group_id: uuid.UUID
+    group_kind: str = "member_group"
     proposer_user_id: uuid.UUID
     payload: dict[str, Any]
     status: str
@@ -371,6 +393,7 @@ class ActivityMemberGroupRefOut(BaseModel):
 
     id: uuid.UUID
     name: str
+    kind: str = "member_group"
 
 
 class ActivityGroupProposalsOut(BaseModel):
@@ -419,6 +442,7 @@ def _type_out(t: ActivityType, *, include_validator_config: bool = True) -> Acti
         group_config=t.group_config,
         default_time_limit_minutes=t.default_time_limit_minutes,
         creativity_scoring=t.creativity_scoring if include_validator_config else None,
+        game_config=t.game_config,
     )
 
 
@@ -463,6 +487,7 @@ def _proposal_out(tally: GroupProposalTally) -> ActivityGroupProposalOut:
         activation_id=p.activation_id,
         activity_type_id=p.activity_type_id,
         member_group_id=p.member_group_id,
+        group_kind=p.group_kind.value,
         proposer_user_id=p.proposer_user_id,
         payload=p.payload,
         status=p.status.value,
@@ -509,6 +534,7 @@ def _activation_out(
         started_by_agent_name=initiating_agent.name if initiating_agent else None,
         time_limit_minutes=a.time_limit_minutes,
         deadline_at=a.deadline_at.isoformat() if a.deadline_at else None,
+        brief=a.brief,
     )
 
 
@@ -640,6 +666,7 @@ async def register_activity_type(
         actor_ip=ctx.actor_ip,
         request_id=ctx.request_id,
         creativity_scoring=body.creativity_scoring,
+        game_config=body.game_config,
     )
     await db.commit()
     return ActivityTypeRegisteredOut(
@@ -733,6 +760,7 @@ async def update_activity_type(
         creativity_scoring=(
             body.creativity_scoring if "creativity_scoring" in body.model_fields_set else Keep.KEEP
         ),
+        game_config=body.game_config if "game_config" in body.model_fields_set else Keep.KEEP,
     )
     await db.commit()
     return _type_out(activity_type)
@@ -985,6 +1013,7 @@ async def start_activity_activation(
         started_by_user_id=principal.user_id,
         actor_ip=ctx.actor_ip,
         request_id=ctx.request_id,
+        brief=body.brief,
     )
     await db.commit()
     await record_alert_reaction(
@@ -1264,6 +1293,8 @@ async def create_activity_group_proposal(
         payload=body.payload,
         actor_ip=ctx.actor_ip,
         request_id=ctx.request_id,
+        group_kind=GroupKind(body.group_kind),
+        proposer_is_guest=principal.is_guest,
     )
     await db.commit()
     await _dispatch_proposal(chatroom_id, resolution, opened=True, db=db)
@@ -1296,6 +1327,7 @@ async def vote_on_activity_group_proposal(
         approve=body.approve,
         actor_ip=ctx.actor_ip,
         request_id=ctx.request_id,
+        voter_is_guest=principal.is_guest,
     )
     await db.commit()
     await _dispatch_proposal(chatroom_id, resolution, opened=False, db=db)
@@ -1349,6 +1381,7 @@ async def withdraw_activity_group_proposal(
         caller_user_id=principal.user_id,
         actor_ip=ctx.actor_ip,
         request_id=ctx.request_id,
+        caller_is_guest=principal.is_guest,
     )
     await db.commit()
     await dispatch_group_proposal("activity.proposal.resolved", tally)
@@ -1385,7 +1418,9 @@ async def list_activity_group_proposals(
     )
     return ActivityGroupProposalsOut(
         items=[_proposal_out(t) for t in view.proposals],
-        eligible_groups=[ActivityMemberGroupRefOut(id=g.id, name=g.name) for g in view.eligible_groups],
+        eligible_groups=[
+            ActivityMemberGroupRefOut(id=g.id, name=g.name, kind=g.kind.value) for g in view.eligible_groups
+        ],
     )
 
 
@@ -1504,8 +1539,8 @@ async def _dispatch_submission(
             await dispatch_dashboard_submission_validated(chatroom_id)
         except Exception:
             _log.warning("dashboard submission emit failed for %s", submission.id, exc_info=True)
-    if submission.is_valid:
-        await dispatch_all_submitted(db, chatroom_id)
+    if submission.is_valid and not await dispatch_all_submitted(db, chatroom_id):
+        await dispatch_submission_received(db, chatroom_id, submission.id)
 
 
 __all__ = [

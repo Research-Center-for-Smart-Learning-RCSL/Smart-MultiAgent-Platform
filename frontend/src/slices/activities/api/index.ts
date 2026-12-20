@@ -4,7 +4,7 @@
 // mediates every plugin call through here, so a plugin never touches the
 // session or network directly (R30.17).
 
-import { ActivitiesService } from '@shared/api-client'
+import { ActivitiesService, ActivityGamesService } from '@shared/api-client'
 import type {
   ActivityActivationProgressOut,
   ActivityGroupProposalOut,
@@ -24,6 +24,8 @@ import type {
   ActivityTypeRegisteredOut,
   ActivityTypeUpdateIn,
   ActivityValidatorOut,
+  GamePlayOutcomeOut,
+  GameStateOut,
   PlatformExampleOut,
 } from '@shared/api-client'
 
@@ -233,7 +235,12 @@ export async function listGroupProposals(
  *  fails here rather than after three people have voted for it. */
 export async function createGroupProposal(
   chatroomId: string,
-  body: { activity_type_id: string; member_group_id: string; payload: Record<string, unknown> },
+  body: {
+    activity_type_id: string
+    member_group_id: string
+    payload: Record<string, unknown>
+    group_kind?: 'member_group' | 'room'
+  },
 ): Promise<ActivityGroupProposalOut> {
   return ActivitiesService.createActivityGroupProposalApiChatroomsChatroomIdActivityProposalsPost({
     chatroomId,
@@ -276,5 +283,51 @@ export async function listActivitySubmissions(
   return ActivitiesService.listActivitySubmissionsApiChatroomsChatroomIdActivitySubmissionsGet({
     chatroomId,
     ...params,
+  })
+}
+
+// ---- Chinese Rummy ([R30.50] to [R30.55]) ------------------------------------
+// Every game answer is built for the caller: it holds their own rack and a count
+// for everyone else's, so these reads are never shared between participants.
+
+export async function getActivityGame(chatroomId: string): Promise<GameStateOut> {
+  return ActivityGamesService.getActivityGameApiChatroomsChatroomIdActivityGameGet({ chatroomId })
+}
+
+/** Propose the whole next table, as sets of tile ids, built on `baseVersion`.
+ *  A table that breaks a rule of the game is answered, not thrown: it has already
+ *  cost the turn, and the outcome carries the rule and the state after it. */
+export async function playActivityGame(
+  chatroomId: string,
+  baseVersion: number,
+  table: number[][],
+): Promise<GamePlayOutcomeOut> {
+  return ActivityGamesService.playActivityGameApiChatroomsChatroomIdActivityGamePlaysPost({
+    chatroomId,
+    requestBody: { base_version: baseVersion, table },
+  })
+}
+
+/** Show the room what this player is arranging on their turn. Best-effort: the
+ *  next change sends it again, so a failure is not worth telling the player. */
+export async function putActivityGameStaging(
+  chatroomId: string,
+  baseVersion: number,
+  sets: number[][],
+  loose: number[],
+): Promise<void> {
+  await ActivityGamesService.putActivityGameStagingApiChatroomsChatroomIdActivityGameStagingPut({
+    chatroomId,
+    requestBody: { base_version: baseVersion, sets, loose },
+  })
+}
+
+export async function drawActivityGame(
+  chatroomId: string,
+  baseVersion: number,
+): Promise<GameStateOut> {
+  return ActivityGamesService.drawActivityGameApiChatroomsChatroomIdActivityGameDrawsPost({
+    chatroomId,
+    requestBody: { base_version: baseVersion },
   })
 }

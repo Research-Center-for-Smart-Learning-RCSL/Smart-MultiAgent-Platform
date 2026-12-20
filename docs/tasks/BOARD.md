@@ -11,6 +11,9 @@ until 2026-11-01 is frozen in `archive/board-history-to-2026-11.md`.
 | Dossier | Type | Status | Title |
 |---|---|---|---|
 | [`2026-07-19-large-artifacts-silently-dropped`](2026-07-19-large-artifacts-silently-dropped/spec.md) | bugfix | in-progress | A `code_exec` artifact over 8 MiB is silently destroyed |
+| [`2026-11-10-crat-lab-trial-fixes`](2026-11-10-crat-lab-trial-fixes/spec.md) | feature | in-progress | CRAT lab trial fixes: guest group votes, round briefs, submission wakes and a better teacher agent |
+| [`2026-12-14-chinese-rummy-activity`](2026-12-14-chinese-rummy-activity/spec.md) | feature | in-progress | Chinese Rummy: a cooperative, turn-based tile game as an activity type |
+| [`2026-12-20-chinese-rummy-phase2-rules-and-board`](2026-12-20-chinese-rummy-phase2-rules-and-board/spec.md) | feature | in-progress | Chinese Rummy phase 2: fixed deals, revised rules and a readable board |
 
 ## Ready now
 

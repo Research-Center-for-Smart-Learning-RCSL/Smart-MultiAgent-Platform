@@ -19,6 +19,7 @@ import pytest
 from contexts.activities.application import activity_context_provider as provider_module
 from contexts.activities.application.activity_context_provider import (
     STATE_HEADER,
+    STATE_MAX_GAME_SETS,
     STATE_MAX_GROUP_ROWS,
     STATE_NEVER_RUN,
     STATE_UNAVAILABLE,
@@ -38,6 +39,7 @@ from contexts.activities.domain.models import (
     ProposalStatus,
     RecentActivityRow,
     RoomActivityState,
+    RoomGameState,
     ValidationStatus,
     ValidatorKind,
 )
@@ -822,6 +824,33 @@ def _proposal(
     return ProposalStateRow(**base)  # type: ignore[arg-type]
 
 
+class TestRoundBriefLine:
+    """AC-3 of docs/tasks/2026-11-10-crat-lab-trial-fixes."""
+
+    def test_the_running_rounds_brief_is_one_quoted_line(self) -> None:
+        state = RoomActivityState(
+            activation=_activation(brief='水 火 山\n第二行 "x"'), activity_type=_activity_type()
+        )
+        lines = render_activity_state(state, group_names={}).splitlines()
+
+        (brief,) = [line for line in lines if line.startswith("Round brief")]
+        assert brief.endswith('"水 火 山 / 第二行 x".')
+        assert "written by whoever started this round" in brief
+
+    def test_no_brief_no_line(self) -> None:
+        text = render_activity_state(
+            RoomActivityState(activation=_activation(), activity_type=_activity_type()), group_names={}
+        )
+        assert "Round brief" not in text
+
+    def test_an_ended_rounds_brief_is_not_shown(self) -> None:
+        state = RoomActivityState(
+            activation=_activation(status=ActivationStatus.ENDED, ended_at=_ENDED, brief="水 火 山"),
+            activity_type=_activity_type(),
+        )
+        assert "Round brief" not in render_activity_state(state, group_names={})
+
+
 class TestActivityStateRendering:
     def test_a_room_that_never_ran_an_activity_says_so(self) -> None:
         """AC-9: stated, not left for the model to infer from an absent block."""
@@ -891,6 +920,25 @@ class TestActivityStateRendering:
         assert f"- {g3}: proposal expired at" in text
         assert f"- {g3}: submitted 2 times, latest at {_ENDED.isoformat()}." in text
 
+    def test_a_room_group_activity_says_the_room_is_one_group(self) -> None:
+        """AC-9 (CRAT lab trial fixes): the room group's rows use the g: code of
+        the chatroom id with the room name, and the mode line names the room."""
+        room = uuid.uuid4()
+        state = RoomActivityState(
+            activation=_activation(),
+            activity_type=_activity_type(group_config=_GROUP_TYPE),
+            open_proposals=(_proposal(room, approvals=1, rejections=0, undecided=2),),
+            submitted_groups=(GroupSubmissionState(room, submissions=1, last_submitted_at=_ENDED),),
+            room_group=True,
+        )
+        text = render_activity_state(state, group_names={room: "CRAT lab"})
+
+        assert "the whole room is one group (everyone but the room creator)" in text
+        assert "of its pinned members approve" not in text
+        code = group_subject_code(room)
+        assert f'- {code} "CRAT lab": 1 approve, 0 reject, 2 undecided' in text
+        assert f'- {code} "CRAT lab": submitted 1 time' in text
+
     def test_rows_past_the_row_cap_are_dropped_and_counted(self) -> None:
         groups = [uuid.uuid4() for _ in range(STATE_MAX_GROUP_ROWS + 5)]
         state = RoomActivityState(
@@ -955,8 +1003,9 @@ class TestActivityStateProvider:
         facade = MagicMock()
         facade.room_activity_state = AsyncMock(return_value=state)
         facade.resolve_member_group_names = AsyncMock(return_value={_G1: "Blue"})
+        room_id = uuid.uuid4()
         with patch(_FACADE, return_value=facade):
-            text = await ActivityContextProvider(MagicMock()).state(chatroom_id=uuid.uuid4())
+            text = await ActivityContextProvider(MagicMock()).state(chatroom_id=room_id)
 
         assert f'{group_subject_code(_G1)} "Blue"' in text
         facade.resolve_member_group_names.assert_awaited_once_with([_G1])
@@ -1165,6 +1214,14 @@ class TestActivityStateTimingAndProgress:
         assert "Submissions:" not in text
         assert "Submission count unavailable." not in text
 
+    def test_a_game_activity_carries_no_per_person_count(self) -> None:
+        game = _activity_type(
+            game_config={"unit": "component", "min_set_size": 3, "turn_seconds": 90, "lexicon": "p"}
+        )
+        text = "\n".join(self._render(activity_type=game))
+        assert "Submissions:" not in text
+        assert "Submission count unavailable." not in text
+
     def test_an_ended_round_states_no_timing(self) -> None:
         text = "\n".join(self._render(activation=_activation(status=ActivationStatus.ENDED, ended_at=_ENDED)))
         assert "Running for" not in text
@@ -1174,3 +1231,130 @@ class TestActivityStateTimingAndProgress:
         assert "connected now" in preamble
         assert "not attendance" in preamble
         assert "whole class" not in preamble
+
+
+_P1 = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000001")
+_P2 = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000002")
+_P3 = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000003")
+_GAME_CONFIG = {"unit": "component", "min_set_size": 2, "turn_seconds": 90, "lexicon": "p"}
+
+
+def _game_state(
+    *,
+    status: str = "active",
+    end_reason: str | None = None,
+    to_move: uuid.UUID | None = _P2,
+    unit: str = "component",
+    max_dismantles: int | None = 2,
+    max_dismantles_per_turn: int | None = None,
+    deadline: dt.datetime = _STARTED + dt.timedelta(minutes=1, seconds=30),
+    table: tuple[tuple[str, ...], ...] = (("氵", "每"), ("木", "木", "木")),
+) -> RoomGameState:
+    return RoomGameState(
+        status=status,
+        end_reason=end_reason,
+        turn=4,
+        to_move=to_move,
+        turn_deadline=deadline,
+        pile_count=3,
+        dismantles_used=1,
+        max_dismantles=max_dismantles,
+        max_dismantles_per_turn=max_dismantles_per_turn,
+        unit=unit,
+        min_set_size=2,
+        racks=((_P1, 5), (_P2, 6), (_P3, 4)),
+        table=table,
+    )
+
+
+def _render_game(game: RoomGameState | None, **over: object) -> str:
+    fields_: dict[str, object] = {
+        "activation": _activation(),
+        "activity_type": _activity_type(game_config=_GAME_CONFIG),
+        "observed_at": _STARTED + dt.timedelta(seconds=30),
+        "game": game,
+    }
+    fields_.update(over)
+    return render_activity_state(RoomActivityState(**fields_), group_names={})  # type: ignore[arg-type]
+
+
+class TestGameSection:
+    """AC-13: counts and the table within the bounds, never a rack."""
+
+    def test_a_live_game_states_the_turn_the_counts_and_the_table(self) -> None:
+        text = _render_game(_game_state())
+        assert "Turn 4: " + subject_code(_P2) + " to move, 60 seconds left on the turn clock." in text
+        assert (
+            f"{subject_code(_P1)} holds 5, {subject_code(_P2)} holds 6, {subject_code(_P3)} holds 4" in text
+        )
+        assert "Tiles left to draw: 3." in text
+        assert "Sets taken apart so far: 1 (at most 2 in the whole game)." in text
+        assert "Sets on the table (2):" in text
+        assert "- 氵+每" in text
+        assert "- 木+木+木" in text
+
+    def test_a_word_game_prints_each_set_as_its_characters(self) -> None:
+        text = _render_game(_game_state(unit="character", table=(("電", "腦"),)))
+        assert "- 電腦" in text
+        assert "characters of one word in order" in text
+
+    def test_an_unlimited_game_says_so(self) -> None:
+        assert "(no limit)" in _render_game(_game_state(max_dismantles=None))
+
+    def test_a_per_turn_limit_is_stated_as_one(self) -> None:
+        text = _render_game(_game_state(max_dismantles=None, max_dismantles_per_turn=2))
+        assert "Sets taken apart so far: 1 (at most 2 in one turn)." in text
+        both = _render_game(_game_state(max_dismantles=5, max_dismantles_per_turn=2))
+        assert "(at most 2 in one turn and at most 5 in the whole game)" in both
+
+    def test_an_empty_table_is_said_not_listed(self) -> None:
+        text = _render_game(_game_state(table=()))
+        assert "The table is empty." in text
+        assert "Sets on the table" not in text
+
+    def test_a_turn_clock_that_has_run_out_is_reported_as_such(self) -> None:
+        late = _STARTED + dt.timedelta(minutes=5)
+        assert "the turn clock has run out" in _render_game(_game_state(), observed_at=late)
+
+    def test_a_finished_game_names_how_it_ended_and_nobody_to_move(self) -> None:
+        text = _render_game(_game_state(status="finished", end_reason="all_racks_empty", to_move=None))
+        assert "The game has finished (all racks empty) after 4 turns." in text
+        assert "to move" not in text
+
+    def test_the_sets_shown_are_bounded_and_the_rest_counted(self) -> None:
+        many = tuple(("木", "木") for _ in range(STATE_MAX_GAME_SETS + 7))
+        text = _render_game(_game_state(table=many))
+        assert text.count("\n- 木+木") == STATE_MAX_GAME_SETS
+        assert "(7 more sets not shown.)" in text
+
+    def test_the_block_stays_within_its_token_bound_with_a_full_table(self) -> None:
+        # Six faces a set at the cap of four characters each is the longest a set can print.
+        wide = tuple(("龘龘龘龘",) * 6 for _ in range(100))
+        text = _render_game(_game_state(table=wide))
+        assert estimate_tokens(text) <= provider_module.STATE_MAX_TOKENS
+
+    def test_a_face_is_one_line(self) -> None:
+        text = _render_game(_game_state(table=(("a\nb", "c\r\nd"),)))
+        assert "\n- a b+c d\n" in text + "\n"
+
+    def test_a_face_is_capped(self) -> None:
+        text = _render_game(_game_state(table=(("一二三四五六", "x"),)))
+        assert "\n- 一二三四+x\n" in text + "\n"
+
+    def test_a_game_type_without_a_game_yet_renders_no_game_lines(self) -> None:
+        text = _render_game(None)
+        assert "Game in progress" not in text
+        assert "Sets on the table" not in text
+
+    def test_an_ended_round_carries_no_game_section(self) -> None:
+        text = _render_game(
+            _game_state(), activation=_activation(status=ActivationStatus.ENDED, ended_at=_ENDED)
+        )
+        assert "Game in progress" not in text
+
+    def test_the_state_carries_no_field_a_hidden_tile_could_ride_in(self) -> None:
+        names = {f.name for f in fields(RoomGameState)}
+        assert not names & {"tiles", "pile", "hands", "rack", "seed"}
+        assert "racks" in names  # per-seat counts, as (subject id, count) pairs
+        for _, count in _game_state().racks:
+            assert isinstance(count, int)

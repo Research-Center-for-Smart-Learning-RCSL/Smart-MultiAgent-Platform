@@ -278,6 +278,7 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "building": asyncio.Event(),
         "failing": asyncio.Event(),
         "ready_ok": True,
+        "games": [],
     }
 
     async def _get(job_id: uuid.UUID) -> ResearchExportJobState:
@@ -306,6 +307,7 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     class _Builder:
         async def build_and_upload(self, **kwargs: object) -> tuple[str, str]:
+            calls["build_kwargs"] = kwargs
             calls["building"].set()
             if calls["build_blocks"]:
                 await asyncio.Event().wait()
@@ -321,6 +323,10 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
         async def list_submissions_for_research_export(self, **kwargs: object) -> list[Any]:
             return []
+
+        async def list_games_for_research_export(self, **kwargs: object) -> list[Any]:
+            calls["games_query"] = kwargs
+            return list(calls["games"])
 
         async def list_observations_for_rooms(self, **kwargs: object) -> list[Any]:
             return []
@@ -517,3 +523,125 @@ async def test_a_demoted_owner_cannot_fetch_the_download(redis: _Redis, clock: l
     ):
         await routes.get_research_export(job_id=ready.job_id, principal=_principal(), db=AsyncMock())
     assert exc.value.status_code == 403
+
+
+async def test_the_games_of_the_workspace_reach_the_builder(worker: dict[str, Any]) -> None:
+    from contexts.activities.domain.models import ResearchExportGame, ResearchExportGameMove
+
+    created = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+    seat = (uuid.uuid4(), True)
+    worker["games"] = [
+        ResearchExportGame(
+            chatroom_id=uuid.uuid4(),
+            activation_id=uuid.uuid4(),
+            activity_type_key="chinese-rummy",
+            status="finished",
+            end_reason="stalled",
+            turns=4,
+            dismantles_used=1,
+            config={"unit": "component"},
+            lexicon_version="parts-3",
+            created_at=created,
+            finished_at=created,
+            seats=(seat,),
+            moves=(
+                ResearchExportGameMove(
+                    n=1,
+                    seat=0,
+                    turn=1,
+                    kind="play",
+                    automatic=False,
+                    placed=2,
+                    added=(("a", "b"),),
+                    removed=(),
+                    created_at=created,
+                ),
+            ),
+        )
+    ]
+    assert await _run() == "ok"
+    (game,) = worker["build_kwargs"]["games"]
+    source = worker["games"][0]
+    assert (game.chatroom_id, game.activation_id, game.end_reason) == (
+        source.chatroom_id,
+        source.activation_id,
+        "stalled",
+    )
+    assert (game.activity_type_key, game.turns, game.dismantles_used) == ("chinese-rummy", 4, 1)
+    assert (game.config, game.lexicon_version, game.seats) == ({"unit": "component"}, "parts-3", (seat,))
+    (move,) = game.moves
+    assert (move.n, move.kind, move.placed, move.added) == (1, "play", 2, (("a", "b"),))
+    assert worker["games_query"]["created_after"] is None
+
+
+async def test_penalties_deals_and_refused_plays_reach_the_builder(worker: dict[str, Any]) -> None:
+    """Schema 6 (AC-10): every new field survives the worker's mapping."""
+    from contexts.activities.domain.models import (
+        ResearchExportGame,
+        ResearchExportGameAttempt,
+        ResearchExportGameMove,
+    )
+
+    created = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    worker["games"] = [
+        ResearchExportGame(
+            chatroom_id=uuid.uuid4(),
+            activation_id=uuid.uuid4(),
+            activity_type_key="chinese-rummy",
+            status="active",
+            end_reason=None,
+            turns=2,
+            dismantles_used=0,
+            config={"unit": "component"},
+            lexicon_version="parts-3",
+            created_at=created,
+            finished_at=None,
+            seats=(None, (uuid.uuid4(), False)),
+            moves=(
+                ResearchExportGameMove(
+                    n=1,
+                    seat=1,
+                    turn=1,
+                    kind="draw",
+                    automatic=False,
+                    placed=0,
+                    added=(),
+                    removed=(),
+                    created_at=created,
+                    penalty=True,
+                ),
+            ),
+            deal_set="components",
+            deal="components-3p-0",
+            attempts=(
+                ResearchExportGameAttempt(
+                    n=1,
+                    seat=1,
+                    turn=1,
+                    code="activities/game-invalid-set",
+                    set_index=0,
+                    proposed=(("a", "b"),),
+                    created_at=created,
+                ),
+            ),
+        )
+    ]
+    assert await _run() == "ok"
+    (game,) = worker["build_kwargs"]["games"]
+    assert (game.deal_set, game.deal, game.seats[0]) == ("components", "components-3p-0", None)
+    (move,) = game.moves
+    assert move.penalty is True
+    (attempt,) = game.attempts
+    assert (attempt.n, attempt.seat, attempt.turn, attempt.code, attempt.set_index, attempt.proposed) == (
+        1,
+        1,
+        1,
+        "activities/game-invalid-set",
+        0,
+        (("a", "b"),),
+    )
+
+
+async def test_a_workspace_without_games_still_builds(worker: dict[str, Any]) -> None:
+    assert await _run() == "ok"
+    assert worker["build_kwargs"]["games"] == []

@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from contexts.activities.domain.game import public_rules
 from contexts.activities.domain.models import (
     ActivationNotice,
     ActivityActivation,
@@ -67,7 +68,9 @@ def activity_type_public_payload(activity_type: ActivityType) -> dict[str, Any]:
     Identity, key, display name, payload schema and the consent fraction — never
     ``validator_config``, which is confidential to Project Owners ([R30.25]).
     ``group_config`` is on the other side of that line by Q-3: a participant is
-    asked to vote against the threshold it carries, so it is theirs to see.
+    asked to vote against the threshold it carries, so it is theirs to see. So are
+    the rules of a game type: the board is chosen by their presence and the rules
+    are shown on it, while the lexicon key and the deal sizes are not.
 
     The single authority for this projection. ``ActivityTypePublicOut`` in the route
     layer is constructed **from** this dict rather than beside it, so the HTTP
@@ -80,6 +83,7 @@ def activity_type_public_payload(activity_type: ActivityType) -> dict[str, Any]:
         "name": activity_type.name,
         "payload_schema": activity_type.payload_schema,
         "group_config": activity_type.group_config,
+        "game": public_rules(activity_type.game_config),
     }
 
 
@@ -141,6 +145,7 @@ async def dispatch_activation_started(
             # countdown would wait for the next full read ([R30.46]).
             "time_limit_minutes": activation.time_limit_minutes,
             "deadline_at": activation.deadline_at.isoformat() if activation.deadline_at else None,
+            "brief": activation.brief,
         }
         if initiating_agent is not None:
             payload["started_by_agent_id"] = str(initiating_agent.agent_id)
@@ -273,6 +278,41 @@ async def dispatch_group_proposal(event: str, tally: GroupProposalTally) -> None
         _log.error("realtime publish failed for group proposal %s", proposal.id, exc_info=True)
 
 
+async def dispatch_game_updated(chatroom_id: uuid.UUID, activation_id: uuid.UUID, version: int) -> None:
+    """Tell a room that its game moved, so every client refetches.
+
+    THE PAYLOAD IS TWO IDS AND A VERSION, and must stay that way. The room channel
+    has no per-recipient filtering, so a rack, a pile or a drawn tile on it would
+    reach every seat and every agent reading the room. A client that sees a version
+    newer than its own refetches, and the refetch is where the per-viewer view is
+    built.
+
+    Post-commit and best-effort, like every other dispatch in this module.
+    """
+    try:
+        await Publisher(room_channel(chatroom_id)).emit(
+            "activity.game.updated",
+            {"activation_id": str(activation_id), "version": version},
+        )
+    except Exception:
+        _log.error("realtime publish failed for game of activation %s", activation_id, exc_info=True)
+
+
+async def dispatch_game_staged(chatroom_id: uuid.UUID, activation_id: uuid.UUID, version: int) -> None:
+    """Tell a room that the player on turn changed what they are arranging.
+
+    Ids and the version only, for the reason :func:`dispatch_game_updated` gives: the
+    arrangement itself is read back through the game read, which fills in faces.
+    """
+    try:
+        await Publisher(room_channel(chatroom_id)).emit(
+            "activity.game.staged",
+            {"activation_id": str(activation_id), "version": version},
+        )
+    except Exception:
+        _log.error("realtime publish failed for staging of activation %s", activation_id, exc_info=True)
+
+
 async def dispatch_group_proposal_expired(
     chatroom_id: uuid.UUID, proposal_id: uuid.UUID, member_group_id: uuid.UUID
 ) -> None:
@@ -348,6 +388,7 @@ __all__ = [
     "dispatch_activation_started",
     "dispatch_dashboard_activation_changed",
     "dispatch_dashboard_submission_validated",
+    "dispatch_game_updated",
     "dispatch_group_proposal",
     "dispatch_group_proposal_expired",
     "dispatch_room_activation_progress",

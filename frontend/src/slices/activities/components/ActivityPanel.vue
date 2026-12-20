@@ -2,9 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError } from '@shared/errors'
-import { SButton, SDraftDisclosureChip, SEmptyState, SLoadingSpinner, SSelect } from '@shared/ui'
+import { SButton, SDraftDisclosureChip, SEmptyState, SLoadingSpinner, SSelect, STextarea } from '@shared/ui'
 import { useSessionStore } from '@shared/stores/session'
-import { isGuestSession } from '@shared/transport'
+import { guestSessionId, isGuestSession } from '@shared/transport'
 import {
   endActivation,
   getActiveActivation,
@@ -19,9 +19,16 @@ import { useDraftThrottle } from '../composables/useDraftThrottle'
 import { useGroupProposal } from '../composables/useGroupProposal'
 import { usePolicyRefusal } from '../composables/usePolicyRefusal'
 import { useActivitiesStore } from '../stores/activities'
-import { isProposalOpen, readGroupConsent, type ActivityType, type ActivityTypePublic } from '../types'
+import {
+  isProposalOpen,
+  readGameRules,
+  readGroupConsent,
+  type ActivityType,
+  type ActivityTypePublic,
+} from '../types'
 import ActivityCountdown from './ActivityCountdown.vue'
 import ActivityHost from './ActivityHost.vue'
+import GameStatusCard from './GameStatusCard.vue'
 import GroupProposalCard from './GroupProposalCard.vue'
 import SchemaForm from './SchemaForm.vue'
 
@@ -41,6 +48,9 @@ const emit = defineEmits<{
    *  up to the chatroom host, which owns the socket; nothing here sends. */
   draft: [key: string, payload: unknown]
   draftClear: [key: string]
+  /** Ask the chatroom host to open the game board. The board lives beside the feed,
+   *  which only the host lays out, so the panel asks rather than renders it. */
+  openBoard: []
 }>()
 
 const { t } = useI18n()
@@ -48,9 +58,15 @@ const { isPolicyRefusal, refusedFieldLabel } = usePolicyRefusal()
 const session = useSessionStore()
 // An anonymous guest has no `session.me` but is a full participant ([R30.26]).
 const canDeclareDone = computed(() => !!session.me?.id || isGuestSession.value)
+// The id the server knows this viewer by: a guest's is its guest session id,
+// which is what a room group pins on its ballot ([R30.49]).
+const viewerId = computed(() => (isGuestSession.value ? guestSessionId.value : (session.me?.id ?? null)))
 const store = useActivitiesStore()
 const types = ref<ActivityType[]>([])
 const selectedTypeId = ref<string | null>(null)
+// [R30.21]: optional, fixed for the round; the server owns the full rule.
+const BRIEF_MAX = 200
+const briefDraft = ref('')
 const loading = ref(false)
 const actionPending = ref(false)
 const errorMessage = ref<string | null>(null)
@@ -72,6 +88,8 @@ const { progress } = useActivationProgress({
   viewerUserId: () => session.me?.id ?? null,
 })
 const activeType = computed(() => activation.value?.activityType ?? fetchedType.value)
+// A game type is answered on the board, not on a worksheet, and has no group mode.
+const gameRules = computed(() => readGameRules(activeType.value))
 
 // ---- group mode ([R30.40], [R30.41]) ---------------------------------------
 // Two conditions, both server-sourced and both necessary: the TYPE declares a
@@ -84,7 +102,7 @@ const group = useGroupProposal({
   chatroomId: () => props.chatroomId,
   activationId: () => (consent.value ? (activation.value?.id ?? null) : null),
   activityTypeId: () => activation.value?.activityTypeId ?? null,
-  viewerUserId: () => session.me?.id ?? null,
+  viewerUserId: () => viewerId.value,
   isCreator: () => props.isCreator,
 })
 // Three states, not two. Until the server has answered for this round, whether
@@ -157,10 +175,11 @@ function onHostDraft(payload: unknown): void {
   if (key) emit('draft', key, payload)
 }
 
-// Any settled proposal can be put away for a new one. One activation can span
-// several rounds (the CRAT pack runs all of its rounds in one), so an accepted
-// answer closes the round, not the activity; the card labels that button as the
-// next round's so it is not read as a second try at the same one.
+// Any settled proposal can be put away for a new one. A teacher may still run
+// several rounds in one activation (the CRAT pack now starts one per puzzle, but
+// a hand-run class need not), so an accepted answer closes the round, not the
+// activity; the card labels that button as the next round's so it is not read as
+// a second try at the same one.
 const canProposeAgain = computed(() => {
   const shown = group.visibleProposal.value
   return !!shown && !isProposalOpen(shown.status)
@@ -269,7 +288,15 @@ async function startForRoom(): Promise<void> {
   actionPending.value = true
   errorMessage.value = null
   try {
-    store.setActivation(props.chatroomId, await startActivation(props.chatroomId, { activity_type_id: selectedTypeId.value }))
+    const brief = briefDraft.value.trim()
+    store.setActivation(
+      props.chatroomId,
+      await startActivation(props.chatroomId, {
+        activity_type_id: selectedTypeId.value,
+        ...(brief ? { brief } : {}),
+      }),
+    )
+    briefDraft.value = ''
   } catch (err) {
     errorMessage.value = policyRefusalMessage(err) ?? (
       err instanceof ApiError ? err.message : t('activities.panel.startFailed')
@@ -389,6 +416,14 @@ onBeforeUnmount(() => {
       <p class="activity-panel__name">
         {{ activeType?.name ?? t('activities.panel.active') }}
       </p>
+      <!-- Agent-written text: interpolated, never v-html. -->
+      <p
+        v-if="activation.brief"
+        class="activity-panel__brief"
+        data-testid="activity-brief"
+      >
+        {{ activation.brief }}
+      </p>
       <ActivityCountdown
         v-if="activation.deadlineAt"
         :deadline-at="activation.deadlineAt"
@@ -459,7 +494,7 @@ onBeforeUnmount(() => {
           :my-vote="group.myVote.value"
           :is-proposer="group.isProposer.value"
           :pending="group.pending.value"
-          :can-vote="!!session.me?.id"
+          :can-vote="!!viewerId"
           :can-retry="canProposeAgain"
           @vote="(approve) => onVote(approve)"
           @withdraw="onWithdraw"
@@ -473,7 +508,10 @@ onBeforeUnmount(() => {
             :placeholder="t('activities.group.selectGroup')"
             :disabled="group.pending.value"
           />
+          <!-- Keyed on the round so a new puzzle always starts empty, even when
+               end and start arrive in one turn and the type is unchanged. -->
           <SchemaForm
+            :key="activation.id"
             :schema="activeType.payload_schema"
             :submitting="group.pending.value"
             :disabled="!selectedGroupId"
@@ -484,11 +522,20 @@ onBeforeUnmount(() => {
         </template>
       </template>
 
+      <!-- A game round: the rules and the way into the board. No worksheet and no
+           "I am finished" toggle, since a game is not answered by submitting. -->
+      <GameStatusCard
+        v-else-if="activeType && gameRules"
+        :rules="gameRules"
+        @open="emit('openBoard')"
+      />
+
       <template v-else-if="activeType">
         <!-- Answering again retracts the declaration server-side ([R30.22]), so
              the toggle has to follow or it shows the wrong label and costs the
              participant two clicks to re-declare. -->
         <ActivityHost
+          :key="activation.id"
           :chatroom-id="chatroomId"
           :activity-type="activeType"
           :session-id="null"
@@ -523,6 +570,20 @@ onBeforeUnmount(() => {
         :placeholder="t('activities.panel.selectType')"
         :disabled="loading || !projectId"
       />
+      <label
+        class="activity-panel__brief-label"
+        for="activity-panel-brief"
+      >
+        {{ t('activities.panel.briefLabel') }}
+      </label>
+      <STextarea
+        id="activity-panel-brief"
+        v-model="briefDraft"
+        :rows="2"
+        :maxlength="BRIEF_MAX"
+        :placeholder="t('activities.panel.briefPlaceholder')"
+        :disabled="loading || !projectId"
+      />
       <SButton
         variant="primary"
         :loading="actionPending"
@@ -555,6 +616,15 @@ onBeforeUnmount(() => {
 .activity-panel__name {
   margin: 0;
   font-weight: var(--weight-semibold);
+}
+.activity-panel__brief {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.activity-panel__brief-label {
+  font-size: var(--font-size-sm);
+  color: var(--color-muted);
 }
 .activity-panel__draft-chip {
   align-self: flex-start;

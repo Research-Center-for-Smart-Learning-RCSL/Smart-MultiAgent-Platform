@@ -9,12 +9,14 @@ Unknown fields pass through under `extra` after redaction.
 
 from __future__ import annotations
 
+import datetime as dt
+import enum
+import json
 import logging
 import sys
 from collections.abc import Callable
 from typing import Any
 
-import orjson
 from loguru import logger
 
 from shared_kernel.logging.context import request_id_var, session_id_var, user_id_var
@@ -33,6 +35,30 @@ _REQUIRED_FIELDS = (
     "msg",
     "error",
 )
+
+
+def _json_default(value: Any) -> Any:
+    """Serialize what a log field may carry beyond JSON's own types.
+
+    Anything unknown becomes its ``str``: a log line must never be lost to a field
+    that cannot be encoded.
+    """
+    if isinstance(value, dt.datetime | dt.date):
+        return value.isoformat()
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
+def _encode(payload: dict[str, Any]) -> bytes:
+    # The standard library on purpose: this is the one place user-influenced text (a log
+    # field holding a list of strings and numbers) is serialized, and orjson's dumps has
+    # unfixed heap-overflow advisories for exactly that shape (PYSEC-2026-4404 and 4406,
+    # ignored in the dependency audit on that ground; see .github/workflows/ci.yml).
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=_json_default)
+    return text.encode("utf-8", "replace") + b"\n"
 
 
 def _sink_factory(service_name: str) -> Callable[[Any], None]:  # - loguru sink signature
@@ -61,7 +87,7 @@ def _sink_factory(service_name: str) -> Callable[[Any], None]:  # - loguru sink 
         if extras:
             payload["extra"] = redact(extras)
 
-        sys.stdout.buffer.write(orjson.dumps(redact(payload)) + b"\n")
+        sys.stdout.buffer.write(_encode(redact(payload)))
         sys.stdout.buffer.flush()
 
     return _sink

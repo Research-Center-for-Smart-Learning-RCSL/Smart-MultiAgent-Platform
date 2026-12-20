@@ -255,3 +255,74 @@ describe('group proposal state ([R30.42])', () => {
     expect(store.getProposalRoom('c2')).toBeUndefined()
   })
 })
+
+describe('game signals ([R30.52])', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('keeps the newest version heard of for a round', () => {
+    const store = useActivitiesStore()
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 4 })
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 7 })
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 5 })
+
+    expect(store.getGameSignal('c1').seenVersion).toBe(7)
+  })
+
+  it('starts the count over for a new round, so its first update is not hidden', () => {
+    const store = useActivitiesStore()
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 40 })
+    store.applyGameUpdated('c1', { activationId: 'a2', version: 1 })
+
+    expect(store.getGameSignal('c1')).toMatchObject({ activationId: 'a2', seenVersion: 1 })
+  })
+
+  it('asks for a re-read by counting, without touching the version', () => {
+    const store = useActivitiesStore()
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 3 })
+    store.requestGameRefresh('c1')
+    store.requestGameRefresh('c1')
+
+    expect(store.getGameSignal('c1')).toMatchObject({ seenVersion: 3, refreshTick: 2 })
+  })
+
+  it('counts staging so the board re-reads, ignoring staging older than the version heard of', () => {
+    const store = useActivitiesStore()
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 5 })
+    store.applyGameStaged('c1', { activationId: 'a1', version: 5 })
+    store.applyGameStaged('c1', { activationId: 'a1', version: 4 })
+
+    expect(store.getGameSignal('c1')).toMatchObject({ seenVersion: 5, stagedTick: 1 })
+    store.applyGameStaged('c1', { activationId: 'a2', version: 1 })
+    expect(store.getGameSignal('c1')).toMatchObject({ activationId: 'a2', seenVersion: 1, stagedTick: 2 })
+  })
+
+  it('reads as empty for a room that has heard nothing', () => {
+    expect(useActivitiesStore().getGameSignal('nowhere')).toEqual({
+      activationId: null,
+      seenVersion: 0,
+      refreshTick: 0,
+      stagedTick: 0,
+    })
+  })
+
+  it('goes with the round, the room and the session', () => {
+    const store = useActivitiesStore()
+    store.setActivation('c1', {
+      id: 'a1',
+      activityTypeId: 't',
+      startedByUserId: null,
+      activityType: null,
+    })
+    store.applyGameUpdated('c1', { activationId: 'a1', version: 3 })
+    store.clearActivation('c1', 'a1')
+    expect(store.getGameSignal('c1').seenVersion).toBe(0)
+
+    store.applyGameUpdated('c2', { activationId: 'a9', version: 2 })
+    store.resetRoom('c2')
+    expect(store.getGameSignal('c2').seenVersion).toBe(0)
+
+    store.applyGameUpdated('c3', { activationId: 'a9', version: 2 })
+    store.clearAll()
+    expect(store.getGameSignal('c3').seenVersion).toBe(0)
+  })
+})

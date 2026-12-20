@@ -577,6 +577,114 @@ legacy keys hold the policy you intend.
 
 ---
 
+## 7b. Chinese Rummy lexicon packs
+
+Chinese Rummy is an activity type whose rounds are played on a shared board. Which sets of
+tiles count as a character or a word comes from a lexicon pack, which is deployment data and
+never part of the repository. A deployment without packs runs normally; starting a game type
+is refused with a message that no lexicon is configured, and every other activity type is
+unaffected.
+
+### 7b.1 Configuration
+
+`SMAP_GAMES_LEXICON_DIR` names a directory inside the container that holds one JSON file per
+pack, named `<key>.json`. The key is the `lexicon` value in a game type's `game_config` and is
+limited to letters, digits, hyphens and underscores. Both `backend-web` and `backend-worker`
+need the directory, because a game started by a delegated agent is dealt inside the worker.
+The staging overlay mounts the host directory `${SMAP_GAMES_LEXICON_HOST_DIR}` (default
+`deploy/compose/data/lexicons`) read-only at `/srv/lexicons` and sets the variable for both
+services. A configured path that is not a directory is logged at startup as a mount that did not
+happen.
+
+### 7b.2 Pack format
+
+A pack is a JSON object with `format` (currently `1`), a `version` string recorded on every game
+played under it, an optional `equivalents` list of tile groups that are interchangeable, and
+the `component` and `character` entry lists. Each entry has the resulting `text` and, for
+component entries, the `parts` that form it. A pack is limited to 32 MiB and 500,000 entries per
+list; anything larger or malformed is refused when a game starts, and the facilitator sees only
+that the pack is unavailable. The reason, which names the pack and never a path, is written to
+the backend log. `backend/tests/fixtures/rummy/fixture.json` is a small working example.
+
+### 7b.3 Updating a pack
+
+Packs are read on demand and cached by file modification time and size, so replacing a file takes
+effect in each process without a restart. A game already running validates its later plays against
+the replacement while its recorded lexicon version stays the one it was dealt under, so replace a
+pack between rounds. Replace the file atomically (write to a temporary name in the same directory,
+then rename) so that no request reads a half-written pack.
+
+### 7b.4 Building packs from the research tables
+
+`python -m smap.lexicon` (run from `backend/`) builds the two packs the shipped course names from
+the research team's derived tables, which stay outside the repository. `components` reads the pair
+table and the glyph-variant table and writes `components.json`; `words` reads the simplified
+dictionary, the word-frequency table and the common-character table and writes `words.json`. Both
+take `--out-dir`, the directory that is mounted as the lexicon directory, and `--key` when a game
+type names a different pack.
+
+The component pack holds the characters the pair table decomposes into two components. Only the
+variant groups typed as the same component in another glyph form (for example the person radical
+written 人 or 亻) become equivalent tiles; groups of look-alike but different components are left
+out, because treating them as equal would accept wrong sets. The research table names the ear
+radical in two groups, one for 邑 and one for 阜, and a tile can belong to one class only, so the
+converter joins overlapping groups and prints a note when it does. The research team should
+confirm that join. The word pack keeps two-character dictionary words that are not proper nouns or
+spelling variants, whose characters are both in the common set, and whose frequency is at least
+`--min-frequency` (default 1e-6). Words and characters to withhold from participants are passed as
+`--exclude-words` and `--exclude-chars`, one entry per line; the lists belong to the research team
+and are not kept in the repository.
+
+Every pack is parsed by the server's own reader before it is written, so a pack that the command
+accepts is one a game can load, and the file is written through a temporary name and a rename. Its
+`version` is derived from the content, so rebuilding from unchanged tables gives the same version.
+The pair table covers two-component characters only, so a game type with `min_set_size` 3 on
+components has no entries to deal from.
+
+Packs are one directory for the whole deployment: any project owner can name any key in a game
+type, and whether a start succeeds reveals whether that key exists. Keep nothing in a pack that
+must be confidential between projects.
+
+### 7b.5 Fixed deals
+
+A game type may name a fixed deal with `deal_set` and `deal` in its `game_config`, so that every
+group of a study meets the same tiles. A deal set is a JSON file in the `deals` subdirectory of the
+lexicon directory, named `<deal_set>.json`, and is cached and replaced like a pack (section 7b.3).
+It records the pack key and version it was verified against, the rules it was verified under (tile
+unit, minimum set size and per-turn limit on sets taken apart) and, for each deal, its id, one rack
+per seat and the pile order. A start is refused, with the reason shown to the facilitator, when the
+deal set or the deal is missing, when the pack or its version has changed since the deals were
+verified, when the type's rules differ from the deal set's, when the type also sets the round-wide
+`max_dismantles`, or when the number of connected participants differs from the deal's seats.
+Rebuilding a pack therefore requires regenerating its deal sets.
+
+`python -m smap.lexicon deals generate` (run from `backend/`) draws candidate deals from a pack and
+keeps only those the solver proves winnable within the per-turn limit and not winnable without
+rearranging the table, so every kept deal needs the flexibility the study measures. It takes
+`--lexicon-dir`, `--lexicon` (the pack key), `--key` (the deal set key), the rules (`--unit`,
+`--min-set-size`, `--max-dismantles-per-turn`), the shape (`--seats`, `--rack-size`,
+`--pile-size`), `--count` deals to keep out of at most `--tries` candidates, and `--budget`, the
+solver nodes allowed per verdict. A candidate the solver cannot decide within the budget is
+skipped, not kept. The command writes nothing and exits with status 1 when no candidate is kept.
+`python -m smap.lexicon deals verify --lexicon-dir <dir> --key <deal_set>` re-checks every deal
+against the current pack and exits with status 1 on any failure; run it after replacing a pack.
+The research team picks the deal each type names from the generated set.
+
+Installing a course never updates a type that already exists, so a deployment that installed the
+Chinese Rummy course before fixed deals keeps its old rules. Edit each existing game type's
+`game_config` to the shipped one through the type edit (which bumps the type's version and is
+refused while a round of it is live), and place the deal set files before the next round starts. Like packs, deal sets
+are shared by the whole deployment: any project owner can name any deal set in a game type and
+see its racks by playing it, so deal contents are not confidential between projects.
+
+Generation is slow and runs offline. Measured on the packs of 2026-12-20 with three seats, a rack
+of eight and a pile of six, the component pack kept 10 of 21 candidates in about 15 minutes at a
+budget of 50,000 nodes, and the word pack kept 3 of 60 in about 11 minutes at 20,000 nodes. Almost
+every other candidate was one the solver could not decide within the budget, so a word deal set
+needs many more tries per kept deal.
+
+---
+
 ## 8. Runbooks (selected high-impact scenarios)
 
 ### 8.1 "Vault is sealed after host restart"

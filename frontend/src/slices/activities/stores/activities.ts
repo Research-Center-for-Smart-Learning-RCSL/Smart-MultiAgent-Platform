@@ -46,6 +46,25 @@ export interface ProposalEvent {
   voterCount?: number | null
 }
 
+/** What the room has told this client about its game, and nothing of the game.
+ *
+ *  The broadcast is two ids and a version ([R30.52]), so all the client keeps is
+ *  the newest version it has heard of and a counter that asks for a re-read. The
+ *  board compares the version with the one it holds and refetches when it is
+ *  behind; a reconnect bumps the counter, because pub/sub does not replay. */
+export interface GameSignal {
+  activationId: string | null
+  seenVersion: number
+  refreshTick: number
+  /** Bumped when the player on turn changes their staged arrangement, which does
+   *  not change the version, so the version alone cannot say to re-read. */
+  stagedTick: number
+}
+
+function emptyGameSignal(): GameSignal {
+  return { activationId: null, seenVersion: 0, refreshTick: 0, stagedTick: 0 }
+}
+
 function emptyProposalRoom(): ProposalRoomState {
   return { activationId: null, proposals: {}, eligibleGroups: [], unseenGroupIds: [], version: 0 }
 }
@@ -56,6 +75,7 @@ export const useActivitiesStore = defineStore('activities', () => {
   const activations = reactive<Record<string, ActivationView | null>>({})
   const activationVersions = reactive<Record<string, number>>({})
   const proposalRooms = reactive<Record<string, ProposalRoomState>>({})
+  const games = reactive<Record<string, GameSignal>>({})
 
   function ensureRoom(roomId: string): Record<string, ActivityOutcome> {
     if (!outcomes[roomId]) outcomes[roomId] = {}
@@ -122,6 +142,7 @@ export const useActivitiesStore = defineStore('activities', () => {
           startedByAgentId: activation.started_by_agent_id ?? null,
           startedByAgentName: activation.started_by_agent_name ?? null,
           deadlineAt: activation.deadline_at ?? null,
+          brief: activation.brief ?? null,
         }
       : activation
     activationVersions[roomId] = (activationVersions[roomId] ?? 0) + 1
@@ -130,6 +151,7 @@ export const useActivitiesStore = defineStore('activities', () => {
   function clearActivation(roomId: string, activationId?: string): void {
     if (!activationId || activations[roomId]?.id === activationId) {
       activations[roomId] = null
+      delete games[roomId]
       activationVersions[roomId] = (activationVersions[roomId] ?? 0) + 1
     }
   }
@@ -230,7 +252,51 @@ export const useActivitiesStore = defineStore('activities', () => {
     }
   }
 
+  // ---- game ([R30.52]) -----------------------------------------------------
+
+  function ensureGame(roomId: string): GameSignal {
+    if (!games[roomId]) games[roomId] = emptyGameSignal()
+    return games[roomId]!
+  }
+
+  /** WS `activity.game.updated`. A newer round starts the count over: versions
+   *  are per game, so comparing one round's version with the next's would hide
+   *  the first update of a fresh game behind a stale high-water mark. */
+  function applyGameUpdated(roomId: string, ev: { activationId: string; version: number }): void {
+    const game = ensureGame(roomId)
+    if (game.activationId !== ev.activationId) {
+      game.activationId = ev.activationId
+      game.seenVersion = ev.version
+      return
+    }
+    if (ev.version > game.seenVersion) game.seenVersion = ev.version
+  }
+
+  /** WS `activity.game.staged`: ids and a version, like an update. Staging for an
+   *  older version than one already heard of is stale and asks for nothing. */
+  function applyGameStaged(roomId: string, ev: { activationId: string; version: number }): void {
+    const game = ensureGame(roomId)
+    if (game.activationId !== ev.activationId) {
+      game.activationId = ev.activationId
+      game.seenVersion = ev.version
+    } else if (ev.version < game.seenVersion) {
+      return
+    }
+    game.stagedTick += 1
+  }
+
+  /** Ask the board to re-read: used on a socket reconnect, where a frame
+   *  published during the gap is gone for good. */
+  function requestGameRefresh(roomId: string): void {
+    ensureGame(roomId).refreshTick += 1
+  }
+
+  function getGameSignal(roomId: string): GameSignal {
+    return games[roomId] ?? emptyGameSignal()
+  }
+
   function resetRoom(roomId: string): void {
+    delete games[roomId]
     delete outcomes[roomId]
     delete activations[roomId]
     delete activationVersions[roomId]
@@ -242,6 +308,7 @@ export const useActivitiesStore = defineStore('activities', () => {
     Object.keys(activations).forEach((k) => delete activations[k])
     Object.keys(activationVersions).forEach((k) => delete activationVersions[k])
     Object.keys(proposalRooms).forEach((k) => delete proposalRooms[k])
+    Object.keys(games).forEach((k) => delete games[k])
   }
 
   // Reset on session.clear() without the session store importing this one (H14).
@@ -264,6 +331,10 @@ export const useActivitiesStore = defineStore('activities', () => {
     applyProposalEvent,
     getProposalRoom,
     clearProposals,
+    applyGameUpdated,
+    applyGameStaged,
+    requestGameRefresh,
+    getGameSignal,
     resetRoom,
     clearAll,
   }

@@ -451,6 +451,71 @@ describe('useChatroomSocket agent streaming', () => {
     expect(activities.getActivation(ROOM)?.deadlineAt).toBeNull()
   })
 
+  // [R30.52]: the broadcast is two ids and a version; the board re-reads its own view.
+  it('records the newest game version a room announces, and nothing else', () => {
+    const mounted = mountSocket()
+    wrapper = mounted.wrapper
+    const activities = useActivitiesStore()
+
+    emit({ type: 'activity.game.updated', activation_id: 'activation_1', version: 5 })
+    emit({ type: 'activity.game.updated', activation_id: 'activation_1', version: 4 })
+
+    expect(activities.getGameSignal(ROOM)).toMatchObject({ activationId: 'activation_1', seenVersion: 5 })
+  })
+
+  it('counts a staged arrangement for the board without moving the version', () => {
+    const mounted = mountSocket()
+    wrapper = mounted.wrapper
+    const activities = useActivitiesStore()
+
+    emit({ type: 'activity.game.updated', activation_id: 'activation_1', version: 5 })
+    emit({ type: 'activity.game.staged', activation_id: 'activation_1', version: 5 })
+    emit({ type: 'activity.game.staged', activation_id: 'activation_1', version: '6' })
+
+    expect(activities.getGameSignal(ROOM)).toMatchObject({ seenVersion: 5, stagedTick: 1 })
+  })
+
+  it.each([
+    ['a missing version', { activation_id: 'activation_1' }],
+    ['a version that is not a whole number', { activation_id: 'activation_1', version: '5' }],
+    ['a fractional version', { activation_id: 'activation_1', version: 1.5 }],
+    ['a missing round', { version: 5 }],
+  ])('ignores a game update with %s', (_label, payload) => {
+    const mounted = mountSocket()
+    wrapper = mounted.wrapper
+    const activities = useActivitiesStore()
+
+    emit({ type: 'activity.game.updated', ...payload })
+
+    expect(activities.getGameSignal(ROOM).seenVersion).toBe(0)
+  })
+
+  it('asks the board to re-read after a genuine reconnect, and not on the first connect', async () => {
+    const mounted = mountSocket()
+    wrapper = mounted.wrapper
+    const activities = useActivitiesStore()
+    // The reconnect re-hydrates the activation, and finding none would clear the
+    // room's game signal along with it, so a round has to be in progress.
+    getActiveActivationMock.mockResolvedValue({
+      id: 'activation_1',
+      chatroom_id: ROOM,
+      activity_type_id: 'type_1',
+      started_by_user_id: 'user_1',
+      status: 'active',
+      created_at: '2026-12-14T00:00:00Z',
+      ended_at: null,
+    })
+
+    statusHandlers.forEach((h) => h(true))
+    await flushPromises()
+    expect(activities.getGameSignal(ROOM).refreshTick).toBe(0)
+
+    statusHandlers.forEach((h) => h(false))
+    statusHandlers.forEach((h) => h(true))
+    await flushPromises()
+    expect(activities.getGameSignal(ROOM).refreshTick).toBe(1)
+  })
+
   it('routes a proposal broadcast into the store as counts', () => {
     const mounted = mountSocket()
     wrapper = mounted.wrapper

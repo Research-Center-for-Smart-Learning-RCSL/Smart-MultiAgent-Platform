@@ -182,3 +182,46 @@ async def test_activation_started_broadcast_survives_type_projection_failure(
     await broadcast.dispatch_activation_started(activation, activity_type)
 
     assert _PublisherSpy.emitted == []
+
+
+_GAME_CONFIG: dict[str, Any] = {
+    "unit": "component",
+    "min_set_size": 3,
+    "max_dismantles": 2,
+    "turn_seconds": 90,
+    "rack_size": 8,
+    "pile_size": 6,
+    "lexicon": "private-pack-name",
+}
+_PUBLIC_RULES = {
+    "unit": "component",
+    "min_set_size": 3,
+    "max_dismantles": 2,
+    "max_dismantles_per_turn": None,
+    "turn_seconds": 90,
+}
+
+
+def test_a_game_type_shows_its_rules_and_nothing_of_the_deal() -> None:
+    projected = broadcast.activity_type_public_payload(_make_type(game_config=_GAME_CONFIG))
+
+    assert projected["game"] == _PUBLIC_RULES
+    assert "private-pack-name" not in repr(projected)
+
+
+def test_a_worksheet_type_has_no_game_block() -> None:
+    assert broadcast.activity_type_public_payload(_make_type())["game"] is None
+
+
+async def test_the_started_broadcast_and_the_http_model_agree_on_the_game_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _PublisherSpy.emitted = []
+    monkeypatch.setattr(broadcast, "Publisher", _PublisherSpy)
+    activity_type = _make_type(game_config=_GAME_CONFIG)
+
+    await broadcast.dispatch_activation_started(_make_activation(activity_type.id), activity_type)
+
+    wire = _PublisherSpy.emitted[0][2]["activity_type"]
+    assert wire["game"] == _PUBLIC_RULES
+    assert activities._type_public_out(activity_type).model_dump(mode="json")["game"] == _PUBLIC_RULES

@@ -21,10 +21,14 @@ import pytest
 from contexts.activities.domain.subject_code import (
     group_subject_code,
     room_code,
+    round_code,
     subject_code,
     workspace_code,
 )
 from contexts.conversation.application.research_export_builder import (
+    GameAttemptRow,
+    GameMoveRow,
+    GameRow,
     MessageRow,
     ObservationRow,
     ResearchExportBuilder,
@@ -198,7 +202,7 @@ class TestNoFullIds:
         assert json.loads(files["observations.json"])[0]["room_code"] == room_code(_ROOM_2)
         assert list(json.loads(files["transcripts.json"])) == [room_code(_ROOM_1)]
         manifest = json.loads(files["manifest.json"])
-        assert manifest["schema_version"] == 3
+        assert manifest["schema_version"] == 6
         assert manifest["workspace_code"] == workspace_code(_WORKSPACE)
         assert "workspace_id" not in manifest
         assert room_code(_ROOM_1) == f"r:{str(_ROOM_1)[:8]}"
@@ -232,8 +236,8 @@ class TestSubmissionCsvs:
             ),
         ]
         files = _files(rows)
-        assert _header(files["submissions/rat.csv"])[9] == "a"
-        assert _header(files["submissions/rat-2.csv"])[9] == "b"
+        assert _header(files["submissions/rat.csv"])[12] == "a"
+        assert _header(files["submissions/rat-2.csv"])[12] == "b"
 
     def test_type_keys_that_sanitise_alike_do_not_overwrite_each_other(self) -> None:
         files = _files([_sub_row(activity_type_key="a b"), _sub_row(activity_type_key="a.b")])
@@ -249,6 +253,9 @@ class TestSubmissionCsvs:
             "subject_code",
             "subject_kind",
             "room_code",
+            "round_code",
+            "round_started_at",
+            "round_brief",
             "type_version",
             "attempt_no",
             "is_valid",
@@ -275,7 +282,7 @@ class TestSubmissionCsvs:
             _sub_row(payload={"c": 2}, payload_fields=("a", "c")),
         ]
         header = _header(_files(rows)["submissions/six-thinking-hats.csv"])
-        assert header[9:12] == ["b", "a", "c"]
+        assert header[12:15] == ["b", "a", "c"]
 
     def test_chinese_stays_readable_and_the_file_starts_with_a_bom(self) -> None:
         content = _files([_sub_row(payload={"answer": "林"})])["submissions/six-thinking-hats.csv"]
@@ -335,6 +342,9 @@ class TestSubmissionCsvs:
                 sub_scores={},
                 payload_fields=("a",),
                 type_version=3,
+                activation_id=uuid.UUID("7d8e9f00-0000-4000-8000-000000000004"),
+                round_started_at=datetime(2026, 10, 19, 9, 25, tzinfo=UTC),
+                round_brief="=水 火 山\n第二行",
                 judge_status="scored",
                 judge_scores={
                     "fluency": 1,
@@ -361,12 +371,12 @@ class TestSubmissionCsvs:
             ),
         ]
         assert _files(rows)["submissions/rat.csv"] == (
-            "\ufeffsubject_code,subject_kind,room_code,type_version,attempt_no,is_valid,error_class,latency_ms,"
+            "\ufeffsubject_code,subject_kind,room_code,round_code,round_started_at,round_brief,type_version,attempt_no,is_valid,error_class,latency_ms,"
             "created_at,a,sub_scores_filled,sub_scores_filled_fields,judge_status,fluency,flexibility,"
             "originality,convergence,judge_model,payload_json,sub_scores_json\r\n"
-            "u:1a2b3c4d,user,r:9c0d1e2f,3,1,True,,120,"
+            'u:1a2b3c4d,user,r:9c0d1e2f,a:7d8e9f00,2026-10-19T09:25:00+00:00,"\'=水 火 山\n第二行",3,1,True,,120,'
             '2026-10-19T09:30:00+00:00,x,,,scored,1,2,3,0,judge-m,"{""a"": ""x""}",{}\r\n'
-            "g:5e6f7a8b,group,r:9c0d1e2f,unknown,2,False,schema,,"
+            "g:5e6f7a8b,group,r:9c0d1e2f,,,,unknown,2,False,schema,,"
             "2026-10-19T09:30:00+00:00,,,,,,,,,,{},{}\r\n"
         )
 
@@ -413,3 +423,285 @@ class TestZipPackage:
         with zipfile.ZipFile(io.BytesIO(archive)) as zf:
             assert set(zf.namelist()) == set(files)
             assert {"observations.json", "transcripts.json", "manifest.json"} <= set(zf.namelist())
+
+
+_ACTIVATION = uuid.UUID(int=0xA11CE)
+_SEATS = ((_GUEST_1, True), (_USER_1, False), (_GUEST_2, True))
+_T0 = datetime(2026, 12, 14, 9, 0, 0, tzinfo=UTC)
+
+
+def _move(
+    n: int,
+    seat: int,
+    kind: str,
+    *,
+    automatic: bool = False,
+    placed: int = 0,
+    added: tuple[tuple[str, ...], ...] = (),
+    removed: tuple[tuple[str, ...], ...] = (),
+) -> GameMoveRow:
+    return GameMoveRow(
+        n=n,
+        seat=seat,
+        turn=n,
+        kind=kind,
+        automatic=automatic,
+        placed=placed,
+        added=added,
+        removed=removed,
+        created_at=_T0.replace(minute=n),
+    )
+
+
+_RULES = {"unit": "component", "min_set_size": 2, "turn_seconds": 90, "lexicon": "parts"}
+_LOG = (
+    _move(1, 0, "play", placed=2, added=(("氵", "每"),)),
+    _move(2, 1, "draw"),
+    _move(3, 2, "pass", automatic=True),
+    _move(4, 0, "play", placed=3, added=(("木", "木", "木"),), removed=(("氵", "每"),)),
+)
+
+
+def _game(
+    *,
+    activation_id: uuid.UUID = _ACTIVATION,
+    chatroom_id: uuid.UUID = _ROOM_1,
+    status: str = "finished",
+    end_reason: str | None = "all_racks_empty",
+    config: dict[str, object] = _RULES,
+    created_at: datetime = _T0,
+    finished_at: datetime | None = _T0.replace(minute=10),
+    moves: tuple[GameMoveRow, ...] = _LOG,
+) -> GameRow:
+    return GameRow(
+        chatroom_id=chatroom_id,
+        activation_id=activation_id,
+        activity_type_key="chinese-rummy",
+        status=status,
+        end_reason=end_reason,
+        turns=5,
+        dismantles_used=1,
+        config=dict(config),
+        lexicon_version="parts-3",
+        created_at=created_at,
+        finished_at=finished_at,
+        seats=_SEATS,
+        moves=moves,
+    )
+
+
+def _game_files(games: list[GameRow]) -> dict[str, str]:
+    return ResearchExportBuilder().build_files(
+        workspace_id=_WORKSPACE,
+        room_count=1,
+        submissions=[],
+        observations=[],
+        messages=[],
+        agent_key_map={},
+        games=games,
+    )
+
+
+class TestGameFiles:
+    """AC-12: schema 6, one summary row per game, a public move log, no rack data."""
+
+    def test_the_bundle_always_carries_both_game_files(self) -> None:
+        files = _game_files([])
+        assert _header(files["game_summary.csv"])[:2] == ["room_code", "round_code"]
+        assert _csv(files["game_summary.csv"]) == []
+        assert _csv(files["game_moves.csv"]) == []
+        manifest = json.loads(files["manifest.json"])
+        assert (manifest["schema_version"], manifest["game_count"]) == (6, 0)
+        assert _csv(files["game_attempts.csv"]) == []
+
+    def test_the_manifest_counts_games(self) -> None:
+        manifest = json.loads(_game_files([_game(), _game(activation_id=uuid.uuid4())])["manifest.json"])
+        assert manifest["game_count"] == 2
+        assert any("game_moves.csv" in note for note in manifest["notes"])
+
+    def test_the_summary_row_counts_the_log(self) -> None:
+        (row,) = _csv(_game_files([_game()])["game_summary.csv"])
+        assert row["room_code"] == room_code(_ROOM_1)
+        assert row["round_code"] == round_code(_ACTIVATION)
+        assert row["roster_size"] == "3"
+        assert (row["plays"], row["draws"], row["passes"]) == ("2", "1", "1")
+        assert row["automatic_turns"] == "1"
+        assert row["tiles_placed"] == "5"
+        # The four committed turns, not GameRow.turns, the turn in progress.
+        assert row["turns"] == "4"
+        assert row["dismantles_used"] == "1"
+        assert row["result"] == "won"
+        assert row["end_reason"] == "all_racks_empty"
+        assert row["duration_s"] == "600.0"
+        assert row["lexicon_version"] == "parts-3"
+        assert (row["deal_set"], row["deal"]) == ("", "")
+        assert (row["penalties"], row["rejected_attempts"]) == ("0", "0")
+        assert (row["unit"], row["min_set_size"], row["turn_seconds"]) == ("component", "2", "90")
+        assert json.loads(row["config_json"])["lexicon"] == "parts"
+
+    @pytest.mark.parametrize(
+        ("status", "reason", "result"),
+        [
+            ("finished", "all_racks_empty", "won"),
+            ("finished", "stalled", "not_won"),
+            ("finished", "time_up", "not_won"),
+            ("finished", "ended", "not_won"),
+            ("active", None, "in_progress"),
+        ],
+    )
+    def test_the_result_follows_the_status_and_reason(
+        self, status: str, reason: str | None, result: str
+    ) -> None:
+        game = _game(status=status, end_reason=reason, finished_at=None if status == "active" else _T0)
+        (row,) = _csv(_game_files([game])["game_summary.csv"])
+        assert row["result"] == result
+        assert row["end_reason"] == (reason or "")
+        if status == "active":
+            assert (row["finished_at"], row["duration_s"]) == ("", "")
+
+    def test_a_move_row_names_its_subject_by_code_and_kind(self) -> None:
+        rows = _csv(_game_files([_game()])["game_moves.csv"])
+        assert [r["subject_code"] for r in rows] == [
+            subject_code(_GUEST_1),
+            subject_code(_USER_1),
+            subject_code(_GUEST_2),
+            subject_code(_GUEST_1),
+        ]
+        assert [r["subject_kind"] for r in rows] == ["guest", "user", "guest", "guest"]
+        assert [r["action"] for r in rows] == ["play", "draw", "pass", "play"]
+        assert [r["automatic"] for r in rows] == ["False", "False", "True", "False"]
+        assert [r["penalty"] for r in rows] == ["False"] * 4
+        assert [r["seconds_since_start"] for r in rows] == ["60.0", "120.0", "180.0", "240.0"]
+
+    def test_played_sets_show_their_faces_and_a_draw_shows_none(self) -> None:
+        rows = _csv(_game_files([_game()])["game_moves.csv"])
+        assert rows[0]["added_sets"] == "氵+每"
+        assert (rows[0]["sets_added"], rows[0]["sets_removed"]) == ("1", "0")
+        assert (rows[3]["added_sets"], rows[3]["removed_sets"]) == ("木+木+木", "氵+每")
+        assert (rows[3]["sets_added"], rows[3]["sets_removed"]) == ("1", "1")
+        assert (rows[1]["added_sets"], rows[1]["removed_sets"], rows[1]["tiles_placed"]) == ("", "", "0")
+
+    def test_a_word_game_shows_each_set_as_its_characters(self) -> None:
+        game = _game(
+            config={**_RULES, "unit": "character", "lexicon": "words"},
+            moves=(_move(1, 0, "play", placed=4, added=(("電", "腦"), ("手", "機"))),),
+        )
+        (row,) = _csv(_game_files([game])["game_moves.csv"])
+        assert row["added_sets"] == "電腦 / 手機"
+
+    def test_a_cell_that_starts_like_a_formula_is_defused(self) -> None:
+        game = _game(moves=(_move(1, 0, "play", placed=2, added=(("=", "1"),)),))
+        (row,) = _csv(_game_files([game])["game_moves.csv"])
+        assert row["added_sets"] == "'=+1"
+
+    def test_a_seat_outside_the_roster_reads_unknown(self) -> None:
+        game = _game(moves=(_move(1, 7, "draw"),))
+        (row,) = _csv(_game_files([game])["game_moves.csv"])
+        assert (row["subject_code"], row["subject_kind"]) == ("unknown", "unknown")
+
+    def test_no_full_id_appears_in_any_game_file(self) -> None:
+        files = _game_files([_refused()])
+        for name in ("game_summary.csv", "game_moves.csv", "game_attempts.csv"):
+            assert not _UUID.search(files[name]), name
+
+    def test_a_game_room_shares_its_code_with_the_other_files(self) -> None:
+        files = ResearchExportBuilder().build_files(
+            workspace_id=_WORKSPACE,
+            room_count=2,
+            submissions=[_sub_row(chatroom_id=_ROOM_2)],
+            observations=[],
+            messages=[],
+            agent_key_map={},
+            games=[_game(chatroom_id=_ROOM_2)],
+        )
+        (summary,) = _csv(files["game_summary.csv"])
+        (submission,) = _csv(files["submissions/six-thinking-hats.csv"])
+        assert summary["room_code"] == submission["room_code"] == room_code(_ROOM_2)
+
+    def test_games_come_out_oldest_first(self) -> None:
+        later = _game(activation_id=uuid.UUID(int=2), created_at=_T0.replace(hour=11))
+        earlier = _game(activation_id=uuid.UUID(int=1))
+        rows = _csv(_game_files([later, earlier])["game_summary.csv"])
+        assert [r["round_code"] for r in rows] == [
+            round_code(uuid.UUID(int=1)),
+            round_code(uuid.UUID(int=2)),
+        ]
+
+
+def _refused() -> GameRow:
+    """A game in which seat 1 proposed 林 with a lone 氵 and lost the turn for it."""
+    base = _game()
+    attempt = GameAttemptRow(
+        n=1,
+        seat=1,
+        turn=2,
+        code="activities/game-invalid-set",
+        set_index=1,
+        proposed=(("氵", "每"), ("木", "氵")),
+        created_at=_T0.replace(minute=2),
+    )
+    penalty = GameMoveRow(
+        n=2,
+        seat=1,
+        turn=2,
+        kind="draw",
+        automatic=False,
+        placed=0,
+        added=(),
+        removed=(),
+        created_at=_T0.replace(minute=2),
+        penalty=True,
+    )
+    return GameRow(
+        **{
+            name: getattr(base, name)
+            for name in GameRow.__dataclass_fields__
+            if name not in {"moves", "attempts", "deal_set", "deal"}
+        },
+        moves=(base.moves[0], penalty, *base.moves[2:]),
+        deal_set="rummy-c",
+        deal="c01",
+        attempts=(attempt,),
+    )
+
+
+class TestGamePhase2Files:
+    """AC-10 of docs/tasks/2026-12-20-chinese-rummy-phase2-rules-and-board."""
+
+    def test_the_summary_counts_penalties_apart_from_draws_and_names_the_deal(self) -> None:
+        (row,) = _csv(_game_files([_refused()])["game_summary.csv"])
+        assert (row["plays"], row["draws"], row["passes"]) == ("2", "0", "1")
+        assert (row["penalties"], row["rejected_attempts"]) == ("1", "1")
+        assert (row["deal_set"], row["deal"]) == ("rummy-c", "c01")
+
+    def test_the_penalty_draw_is_marked_in_the_move_log(self) -> None:
+        rows = _csv(_game_files([_refused()])["game_moves.csv"])
+        assert [(r["action"], r["penalty"]) for r in rows][1] == ("draw", "True")
+        assert (rows[1]["added_sets"], rows[1]["removed_sets"]) == ("", "")
+
+    def test_a_refused_play_is_listed_with_its_rule_and_the_proposed_table(self) -> None:
+        (row,) = _csv(_game_files([_refused()])["game_attempts.csv"])
+        assert (row["room_code"], row["round_code"]) == (room_code(_ROOM_1), round_code(_ACTIVATION))
+        assert (row["n"], row["turn"], row["seat"]) == ("1", "2", "1")
+        assert (row["subject_code"], row["subject_kind"]) == (subject_code(_USER_1), "user")
+        assert (row["code"], row["set_index"]) == ("activities/game-invalid-set", "1")
+        assert row["proposed_sets"] == "氵+每 / 木+氵"
+        assert row["seconds_since_start"] == "120.0"
+
+    def test_an_erased_seat_reads_unknown_and_shifts_no_one(self) -> None:
+        base = _refused()
+        game = GameRow(
+            **{name: getattr(base, name) for name in GameRow.__dataclass_fields__ if name != "seats"},
+            seats=(None, *_SEATS[1:]),
+        )
+        files = _game_files([game])
+        (attempt,) = _csv(files["game_attempts.csv"])
+        assert (attempt["subject_code"], attempt["subject_kind"]) == (subject_code(_USER_1), "user")
+        moves = _csv(files["game_moves.csv"])
+        assert (moves[0]["subject_code"], moves[0]["subject_kind"]) == ("unknown", "unknown")
+        (summary,) = _csv(files["game_summary.csv"])
+        assert summary["roster_size"] == "3"
+
+    def test_the_manifest_explains_the_new_columns(self) -> None:
+        manifest = json.loads(_game_files([])["manifest.json"])
+        assert any("game_attempts.csv" in note for note in manifest["notes"])

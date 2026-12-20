@@ -399,6 +399,11 @@ _NOTICE_MARKER_LIKE = re.compile(r"\[\s*(room\s+notice)\s*\]", re.IGNORECASE)
 # A bracketed participant code as `participant_facts.code_prefix` writes it, with
 # the spacing and case variants a model reads as the same thing.
 _CODE_LIKE = re.compile(r"\[\s*([ug]\s*:\s*[0-9a-f]{8})\s*\]", re.IGNORECASE)
+# The two marks `_agent_prefix` writes, in the variants a model reads as the same
+# thing, so a body cannot dress a participant's words as an agent message the
+# teacher revised, or name the id of one.
+_MESSAGE_ID_LIKE = re.compile(r"\[\s*(message\s*_?\s*id\b[^\]\n]*)\]", re.IGNORECASE)
+_REVISED_LIKE = re.compile(r"\(\s*(text\s+revised\s+by\s+the\s+teacher\s+agent[^)\n]*)\)", re.IGNORECASE)
 
 # The platform's half of the re-check ([R13.72]): fixed text only. The new
 # messages it refers to are separate turns rendered like any transcript row.
@@ -506,6 +511,21 @@ def _one_line_label(label: str) -> str:
     return one_line_label(label)
 
 
+#: Rendered after the label of a peer message the teacher agent revised.
+_REVISED_BY_TEACHER_MARKER = "(text revised by the teacher agent before posting)"
+
+
+def _agent_prefix(hm: tx.HistoryMessage, name: str | None, *, show_message_id: bool) -> str:
+    """Another agent's turn prefix: its label, the message id when asked for, and the
+    revision marker when the teacher agent rewrote the message in review."""
+    prefix = _agent_label(hm.sender_id, name)
+    if show_message_id:
+        prefix = f"[message_id {hm.id}] {prefix}"
+    if hm.metadata.get("peer_review_modified") is True:
+        prefix = f"{prefix} {_REVISED_BY_TEACHER_MARKER}"
+    return prefix
+
+
 def _agent_label(agent_id: uuid.UUID | None, name: str | None) -> str:
     """An agent's turn prefix. The id stands in for a missing or blank-looking name
     so two unnamed agents do not read as one speaker; a turn with no visible prefix
@@ -535,8 +555,10 @@ def _defang_notice_marker(text: str) -> str:
     code. Applied to every body the model sees as a turn, because providers combine
     consecutive user turns: a marker line inside a message is then
     indistinguishable from a real notice, and a ``[u:xxxxxxxx] Name:`` line from
-    another person's turn ([R13.33]). The brackets are dropped and the text kept."""
-    return _CODE_LIKE.sub(r"\1", _NOTICE_MARKER_LIKE.sub(r"\1", text))
+    another person's turn ([R13.33]), nor the message-id and teacher-revision marks
+    of an agent prefix. The brackets are dropped and the text kept."""
+    text = _CODE_LIKE.sub(r"\1", _NOTICE_MARKER_LIKE.sub(r"\1", text))
+    return _REVISED_LIKE.sub(r"\1", _MESSAGE_ID_LIKE.sub(r"\1", text))
 
 
 def _summary_blocks(history: Sequence[tx.HistoryMessage]) -> list[str]:
@@ -554,6 +576,8 @@ def _prefix_tokens(
     running_agent_id: uuid.UUID,
     agent_names: Mapping[uuid.UUID, str],
     user_names: Mapping[uuid.UUID, str],
+    *,
+    show_agent_message_ids: bool = False,
 ) -> int:
     """What the sender prefixes `_provider_message` adds cost. `token_count`
     covers a row's body only."""
@@ -564,7 +588,8 @@ def _prefix_tokens(
         if hm.role == "user" and hm.sender_id in user_names:
             total += tx.estimate_tokens(f"{user_names[hm.sender_id]}: ")
         elif hm.role == "agent" and hm.sender_id != running_agent_id:
-            total += tx.estimate_tokens(f"{_agent_label(hm.sender_id, agent_names.get(hm.sender_id))}: ")
+            prefix = _agent_prefix(hm, agent_names.get(hm.sender_id), show_message_id=show_agent_message_ids)
+            total += tx.estimate_tokens(f"{prefix}: ")
     return total
 
 
@@ -601,6 +626,7 @@ _WAKE_REASONS: Mapping[str, str] = {
     "class_start": "the class starting",
     "activity_deadline": "the activity's time limit",
     "all_submitted": "every connected participant having submitted",
+    "submission_received": "new activity submissions",
 }
 
 
@@ -738,7 +764,47 @@ def _with_gap_notices(
     return out
 
 
-def _time_note(now: datetime, rows: Sequence[Any], trigger: str) -> str:
+def _answered_after(
+    rows: Sequence[Any], agent_id: uuid.UUID | None, trigger_message_id: uuid.UUID | None
+) -> tuple[datetime, datetime] | None:
+    """When the waking message was sent and the agent's latest reply after it, if any."""
+    if agent_id is None or trigger_message_id is None:
+        return None
+    sent = next((getattr(r, "created_at", None) for r in rows if r.id == trigger_message_id), None)
+    if sent is None:
+        return None
+    replies = [
+        at
+        for r in rows
+        if r.role == "agent"
+        and r.sender_id == agent_id
+        and (at := getattr(r, "created_at", None)) is not None
+        and at > sent
+    ]
+    return (sent, max(replies)) if replies else None
+
+
+def _answered_sentence(sent: datetime, replied: datetime) -> str:
+    # A turn whose snapshot closed before the waking message committed posts after
+    # it without having read it; the wake that follows cannot tell whether that
+    # reply already says what the message asked for, so the model is told and
+    # left to judge (CRAT lab trial fixes, AC-12).
+    return (
+        f"The message that woke you was sent at {sent.astimezone(UTC):%H:%M:%S} UTC and you "
+        f"already posted a reply after it, at {replied.astimezone(UTC):%H:%M:%S} UTC, which may "
+        "have been written before that message arrived. If your reply already answers it, reply "
+        "with nothing to stay silent."
+    )
+
+
+def _time_note(
+    now: datetime,
+    rows: Sequence[Any],
+    trigger: str,
+    *,
+    agent_id: uuid.UUID | None = None,
+    trigger_message_id: uuid.UUID | None = None,
+) -> str:
     """The system line that gives the model a clock ([R13.73])."""
     parts = [f"Current time: {now.astimezone(UTC):%Y-%m-%d %H:%M} UTC."]
     last = next((t for t in (getattr(r, "created_at", None) for r in reversed(rows)) if t is not None), None)
@@ -749,15 +815,21 @@ def _time_note(now: datetime, rows: Sequence[Any], trigger: str) -> str:
     reason = _WAKE_REASONS.get(trigger)
     if reason:
         parts.append(f"You were woken by {reason}.")
+    answered = _answered_after(rows, agent_id, trigger_message_id)
+    if answered is not None:
+        parts.append(_answered_sentence(*answered))
     parts.append(_TIME_NOTICE_SENTENCE)
     return " ".join(parts)
 
 
+_MEASURE_CLOCK = datetime(2026, 10, 12, 14, 3, 0, tzinfo=UTC)
 # Worst case for the measure pass, which runs before history is loaded.
 _TIME_NOTE_MEASURE = (
     "Current time: 2026-10-12 14:03 UTC. The last room message was sent "
     f"{_LONGEST_DURATION_WORDS} ago. "
-    f"You were woken by {max(_WAKE_REASONS.values(), key=len)}. {_TIME_NOTICE_SENTENCE}"
+    f"You were woken by {max(_WAKE_REASONS.values(), key=len)}. "
+    f"{_answered_sentence(_MEASURE_CLOCK, _MEASURE_CLOCK)} "
+    f"{_TIME_NOTICE_SENTENCE}"
 )
 
 
@@ -3514,7 +3586,9 @@ class TurnEngine:
                     + sum(h.token_count for h in stream_rows)
                     + _gap_notice_tokens(stream_rows)
                     + sum(tx.estimate_tokens(notice["content"]) for _, notice in arrivals)
-                    + _prefix_tokens(stream_rows, agent.id, agent_names, user_names)
+                    + _prefix_tokens(
+                        stream_rows, agent.id, agent_names, user_names, show_agent_message_ids=is_analyst
+                    )
                 )
                 total_budget = ctxmod.knowledge_budget(
                     ceiling=ceiling,
@@ -3572,6 +3646,7 @@ class TurnEngine:
                             agent_names,
                             user_names,
                             attachment_blocks=attach_blocks if hm.id == history_attach_id else None,
+                            show_agent_message_ids=is_analyst,
                         )
                         for hm in stream_rows
                     ],
@@ -3596,7 +3671,9 @@ class TurnEngine:
                     knowledge_blocks,
                     include_conditional=[_PARTICIPANT_NOTE_BLOCK] if labelled_turn else [],
                     participant_note=_participant_note(owner_label),
-                    time_note=_time_note(_now(), stream_rows, trigger),
+                    time_note=_time_note(
+                        _now(), stream_rows, trigger, agent_id=agent.id, trigger_message_id=trigger_message_id
+                    ),
                     participants=participants,
                 )
 
@@ -3817,6 +3894,7 @@ class TurnEngine:
                     rounds_used=rounds,
                     dispatched_tools=dispatched_tools,
                     observation_blocks=observation_blocks,
+                    show_agent_message_ids=is_analyst,
                 )
                 if rechecked is not None:
                     recheck_claim = rechecked.claim
@@ -4342,6 +4420,7 @@ class TurnEngine:
             from contexts.agents.application.runtime.collaboration_tools import (
                 build_notify_teacher_agent_tool,
                 build_respond_to_notice_tool,
+                render_modifications_block,
                 render_notice_block,
                 render_rejections_block,
             )
@@ -4357,12 +4436,19 @@ class TurnEngine:
                     )
                 else:
                     rejected = await facade.untold_peer_rejections(chatroom_id=chatroom_id, agent_id=agent.id)
+                    modified = await facade.untold_peer_modifications(
+                        chatroom_id=chatroom_id, agent_id=agent.id
+                    )
             if is_peer:
-                if not rejected:
+                if not rejected and not modified:
                     return None, []
                 if told_sink is not None:
-                    told_sink.extend(r.id for r in rejected)
-                return render_rejections_block(rejected), []
+                    told_sink.extend(r.id for r in (*rejected, *modified))
+                blocks = [
+                    *([render_rejections_block(rejected)] if rejected else []),
+                    *([render_modifications_block(modified)] if modified else []),
+                ]
+                return "\n\n".join(blocks), []
             if is_analyst:
                 if not has_teacher:
                     return None, []
@@ -4892,8 +4978,17 @@ class TurnEngine:
         agent_names: dict[uuid.UUID, str],
         user_names: dict[uuid.UUID, str],
         attachment_blocks: list[dict[str, Any]] | None = None,
+        *,
+        show_agent_message_ids: bool = False,
     ) -> dict[str, Any]:
         """Map one history row to a provider message, prefixing the sender name.
+
+        Another agent's message the teacher agent revised in review is marked so
+        ([R34.06]): it is posted under the student agent's name, and a reader
+        judging the student agent must know the words are the teacher's.
+        ``show_agent_message_ids`` puts each other agent's message id on its
+        prefix, for the analyst, whose notify tool takes one as
+        ``about_message_id``.
 
         The running agent's own turns are left unprefixed (and stay ``assistant``)
         so the model does not learn to echo a ``Name:`` prefix in its reply.
@@ -4929,7 +5024,8 @@ class TurnEngine:
             if hm.sender_id == running_agent_id:
                 return {"role": "assistant", "content": hm.content}
             label = agent_names.get(hm.sender_id) if hm.sender_id is not None else None
-            content = f"{_agent_label(hm.sender_id, label)}: {_defang_notice_marker(hm.content)}"
+            prefix = _agent_prefix(hm, label, show_message_id=show_agent_message_ids)
+            content = f"{prefix}: {_defang_notice_marker(hm.content)}"
             # Other agents are external actors from this agent's perspective;
             # mapping them to "user" prevents consecutive assistant turns which
             # the Anthropic and OpenAI APIs reject with a 400.
@@ -5219,6 +5315,7 @@ class TurnEngine:
         rounds_used: int,
         dispatched_tools: set[str],
         observation_blocks: list[dict[str, Any]],
+        show_agent_message_ids: bool = False,
     ) -> _Recheck | None:
         """Show the agent its unposted draft and what arrived since, once ([R13.72]).
 
@@ -5259,7 +5356,11 @@ class TurnEngine:
                 notice = _gap_notice(previous, row) if previous is not None else None
                 if notice is not None:
                     rendered.append(notice)
-                rendered.append(self._provider_message(row, agent.id, agent_names, user_names))
+                rendered.append(
+                    self._provider_message(
+                        row, agent.id, agent_names, user_names, show_agent_message_ids=show_agent_message_ids
+                    )
+                )
                 previous = row
             messages.append({"role": "assistant", "content": draft})
             messages.extend(rendered)

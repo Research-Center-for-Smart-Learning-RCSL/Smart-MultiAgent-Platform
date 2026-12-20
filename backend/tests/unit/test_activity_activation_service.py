@@ -81,6 +81,10 @@ def _wired(svc: ActivationService) -> ActivationService:
     svc._policy._repo = MagicMock()
     svc._policy._repo.get_platform = AsyncMock(return_value=None)
     svc._notices = _notices()
+    # These tests model a round whose type is gone (`get` returns None), and ending
+    # such a round asks the game service whether the round had a game. Nothing here
+    # is a game; the real hook is covered in ``test_activation_game_hooks.py``.
+    svc._games = MagicMock(finish_for_activation=AsyncMock(return_value=False))
     return svc
 
 

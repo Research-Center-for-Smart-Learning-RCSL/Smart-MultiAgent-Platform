@@ -59,6 +59,9 @@ activity_types = sa.Table(
     # Judge agent and rubric (0109). Behavioural and owner-confidential like
     # validator_config ([R30.25]); NULL means the type is not scored.
     sa.Column("creativity_scoring", pg.JSONB, nullable=True),
+    # [R30.50], migration 0116. NULL for every type that is not a game. Behavioural
+    # like group_config, and shown to participants because it states the rules.
+    sa.Column("game_config", pg.JSONB, nullable=True),
 )
 
 # A room creator's per-type override ([R30.46], 0106). A NULL limit is an explicit
@@ -113,6 +116,8 @@ activity_sessions = sa.Table(
     # tenancy context and [R30.09] forbids the cross-context join a constraint
     # would invite (the shape `activity_activations.started_by_agent_id` uses).
     sa.Column("subject_member_group_id", pg.UUID(as_uuid=True), nullable=True),
+    # On a group session, 'member_group' or 'room' (0115); personal rows keep the default.
+    sa.Column("group_kind", sa.Text, nullable=False, server_default=sa.text("'member_group'")),
     # The round this session was answered under -- 0077. NULL only for
     # pre-0077 rows; every writer sets it, which is a writer invariant rather
     # than a schema one (a NOT NULL would need activations invented for history).
@@ -175,6 +180,9 @@ activity_activations = sa.Table(
     # wins, so a second sweep or submission cannot wake the teacher again.
     sa.Column("deadline_notified_at", sa.TIMESTAMP(timezone=True), nullable=True),
     sa.Column("completion_notified_at", sa.TIMESTAMP(timezone=True), nullable=True),
+    # Round brief (0114): class-visible plain text fixed at start, at most 200
+    # characters by a CHECK; normalised by `domain.round_brief`.
+    sa.Column("brief", sa.Text, nullable=True),
 )
 
 activity_submissions = sa.Table(
@@ -250,6 +258,7 @@ activity_type_revisions = sa.Table(
     sa.Column("validator_config", pg.JSONB, nullable=False),
     sa.Column("group_config", pg.JSONB, nullable=True),
     sa.Column("creativity_scoring", pg.JSONB, nullable=True),
+    sa.Column("game_config", pg.JSONB, nullable=True),
     sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
     sa.Column(
         "created_by",
@@ -335,12 +344,12 @@ activity_group_proposals = sa.Table(
     ),
     # No FK, for the reason activity_sessions.subject_member_group_id carries none.
     sa.Column("member_group_id", pg.UUID(as_uuid=True), nullable=False),
-    sa.Column(
-        "proposer_user_id",
-        pg.UUID(as_uuid=True),
-        sa.ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-    ),
+    # A user's or a guest session's id, said by `proposer_kind`; no FK since 0115
+    # for the reason 0098 dropped the one on activity_sessions.subject_user_id.
+    sa.Column("proposer_user_id", pg.UUID(as_uuid=True), nullable=False),
+    sa.Column("proposer_kind", sa.Text, nullable=False, server_default=sa.text("'user'")),
+    # 'member_group', or 'room' when member_group_id is the chatroom id ([R30.49]).
+    sa.Column("group_kind", sa.Text, nullable=False, server_default=sa.text("'member_group'")),
     sa.Column("payload", pg.JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")),
     # The voter set pinned at creation, and the bar computed from it ([R30.41]).
     # Both stored, so resolution needs no membership re-read and a mid-vote
@@ -370,12 +379,9 @@ activity_group_proposal_votes = sa.Table(
         sa.ForeignKey("activity_group_proposals.id", ondelete="CASCADE"),
         primary_key=True,
     ),
-    sa.Column(
-        "user_id",
-        pg.UUID(as_uuid=True),
-        sa.ForeignKey("users.id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
+    # A user's or a guest session's id, said by `voter_kind` (0115).
+    sa.Column("user_id", pg.UUID(as_uuid=True), primary_key=True),
+    sa.Column("voter_kind", sa.Text, nullable=False, server_default=sa.text("'user'")),
     sa.Column("choice", sa.Text, nullable=False),
     sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
 )
@@ -391,3 +397,99 @@ __all__ = [
     "activity_types",
     "project_activity_type_optins",
 ]
+
+
+# Chinese Rummy ([R30.51]), migration 0116. One game per activation. ``tiles``,
+# ``pile`` and every hand are server-only: no read model may expose them whole.
+activity_games = sa.Table(
+    "activity_games",
+    metadata,
+    sa.Column("id", pg.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
+    sa.Column(
+        "activation_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_activations.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    ),
+    sa.Column("status", sa.Text, nullable=False, server_default=sa.text("'active'")),
+    sa.Column("end_reason", sa.Text, nullable=True),
+    sa.Column("version", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("config", pg.JSONB, nullable=False),
+    sa.Column("lexicon_version", sa.Text, nullable=False),
+    sa.Column("seed", sa.BigInteger, nullable=False),
+    sa.Column("tiles", pg.JSONB, nullable=False),
+    sa.Column("pile", pg.JSONB, nullable=False),
+    sa.Column("table_sets", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
+    sa.Column("seat", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("turn", sa.Integer, nullable=False, server_default=sa.text("1")),
+    sa.Column("turn_deadline", sa.TIMESTAMP(timezone=True), nullable=False),
+    sa.Column("dismantles_used", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("passes_in_row", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
+    sa.Column("finished_at", sa.TIMESTAMP(timezone=True), nullable=True),
+    # Migration 0117: the fixed deal the game was dealt from, both null for a random deal.
+    sa.Column("deal_set", sa.Text, nullable=True),
+    sa.Column("deal", sa.Text, nullable=True),
+)
+
+activity_game_hands = sa.Table(
+    "activity_game_hands",
+    metadata,
+    sa.Column(
+        "game_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_games.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("seat", sa.Integer, primary_key=True),
+    sa.Column(
+        "session_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    sa.Column("tiles", pg.JSONB, nullable=False),
+)
+
+activity_game_moves = sa.Table(
+    "activity_game_moves",
+    metadata,
+    sa.Column(
+        "game_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_games.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("n", sa.Integer, primary_key=True),
+    sa.Column("seat", sa.Integer, nullable=False),
+    sa.Column("turn", sa.Integer, nullable=False),
+    sa.Column("kind", sa.Text, nullable=False),
+    sa.Column("automatic", sa.Boolean, nullable=False, server_default=sa.text("false")),
+    sa.Column("added", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
+    sa.Column("removed", pg.JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
+    sa.Column("placed", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
+    sa.Column("penalty", sa.Boolean, nullable=False, server_default=sa.text("false")),
+)
+
+# Plays refused for a rule of the game ([R30.53]), migration 0117. ``proposed`` holds
+# only tiles already on the table or chosen from the rack for it.
+activity_game_attempts = sa.Table(
+    "activity_game_attempts",
+    metadata,
+    sa.Column(
+        "game_id",
+        pg.UUID(as_uuid=True),
+        sa.ForeignKey("activity_games.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("n", sa.Integer, primary_key=True),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("turn", sa.Integer, nullable=False),
+    sa.Column("seat", sa.Integer, nullable=False),
+    sa.Column("proposed", pg.JSONB, nullable=False),
+    sa.Column("code", sa.Text, nullable=False),
+    sa.Column("set_index", sa.Integer, nullable=True),
+    sa.Column("created_at", sa.TIMESTAMP(timezone=True), nullable=False, server_default=sa.text("now()")),
+)

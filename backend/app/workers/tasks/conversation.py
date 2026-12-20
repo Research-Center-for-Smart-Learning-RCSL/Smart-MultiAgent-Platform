@@ -387,6 +387,9 @@ async def research_data_export(
     from contexts.conversation.application import research_export_access, research_export_service
     from contexts.conversation.application.research_export_builder import (
         AlertRow,
+        GameAttemptRow,
+        GameMoveRow,
+        GameRow,
         MessageRow,
         NoticeRow,
         ObservationRow,
@@ -454,6 +457,9 @@ async def research_data_export(
                     type_version=s.type_version,
                     judge_status=s.judge_status,
                     judge_scores=s.judge_scores,
+                    activation_id=s.activation_id,
+                    round_started_at=s.round_started_at,
+                    round_brief=s.round_brief,
                 )
                 for s in raw_subs
             ]
@@ -553,6 +559,57 @@ async def research_data_export(
                 )
             ]
 
+            games = [
+                GameRow(
+                    chatroom_id=g.chatroom_id,
+                    activation_id=g.activation_id,
+                    activity_type_key=g.activity_type_key,
+                    status=g.status,
+                    end_reason=g.end_reason,
+                    turns=g.turns,
+                    dismantles_used=g.dismantles_used,
+                    config=g.config,
+                    lexicon_version=g.lexicon_version,
+                    created_at=g.created_at,
+                    finished_at=g.finished_at,
+                    seats=g.seats,
+                    moves=tuple(
+                        GameMoveRow(
+                            n=m.n,
+                            seat=m.seat,
+                            turn=m.turn,
+                            kind=m.kind,
+                            automatic=m.automatic,
+                            placed=m.placed,
+                            added=m.added,
+                            removed=m.removed,
+                            created_at=m.created_at,
+                            penalty=m.penalty,
+                        )
+                        for m in g.moves
+                    ),
+                    deal_set=g.deal_set,
+                    deal=g.deal,
+                    attempts=tuple(
+                        GameAttemptRow(
+                            n=a.n,
+                            seat=a.seat,
+                            turn=a.turn,
+                            code=a.code,
+                            set_index=a.set_index,
+                            proposed=a.proposed,
+                            created_at=a.created_at,
+                        )
+                        for a in g.attempts
+                    ),
+                )
+                for g in await ActivitiesFacade(session).list_games_for_research_export(
+                    chatroom_ids=room_ids,
+                    created_after=state.created_after,
+                    created_before=state.created_before,
+                )
+            ]
+
             agent_ids: set[uuid.UUID] = set()
             for n in notices:
                 agent_ids.update((n.analyst_agent_id, n.teacher_agent_id))
@@ -587,6 +644,7 @@ async def research_data_export(
                 alerts=alerts,
                 notices=notices,
                 peer_reviews=peer_reviews,
+                games=games,
             )
 
         if not await research_export_service.mark_ready(
