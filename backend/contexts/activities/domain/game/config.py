@@ -120,6 +120,11 @@ def parse_game_config(raw: Any) -> GameConfig:
     deal_set, deal = raw.get("deal_set"), raw.get("deal")
     if (deal_set is None) != (deal is None):
         raise GameConfigInvalid("game_config.deal_set and game_config.deal are set together or not at all")
+    if deal is not None and max_dismantles is not None:
+        # A deal is verified per turn only; such a type could register and then never start.
+        raise GameConfigInvalid(
+            "game_config.max_dismantles cannot be set with a deal; use max_dismantles_per_turn"
+        )
     for key, value in (("deal_set", deal_set), ("deal", deal)):
         if value is not None and (not isinstance(value, str) or not LEXICON_KEY.fullmatch(value)):
             raise GameConfigInvalid(

@@ -13,10 +13,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from contexts.activities.domain.game.config import LEXICON_KEY, GameConfig
+from contexts.activities.domain.game.config import LEXICON_KEY, MAX_DISMANTLES_CEILING, GameConfig
 from contexts.activities.domain.game.deck import Deal
 from contexts.activities.domain.game.errors import DealMismatch, DealSetInvalid, DealUnavailable
-from contexts.activities.domain.game.model import MAX_SEATS, MIN_SEATS, TileUnit
+from contexts.activities.domain.game.model import MAX_SEATS, MIN_SEATS, MIN_SET_SIZE_RANGE, TileUnit
 
 DEAL_SET_FORMAT = 1
 MAX_DEALS = 1000
@@ -24,6 +24,8 @@ MAX_DEAL_TILES = 200
 MAX_TILE_CHARS = 8
 
 _RULE_KEYS = ("unit", "min_set_size", "max_dismantles_per_turn")
+# What `deals generate` keeps; a deal without this record was never put through the solver.
+_VERIFIED = {"with_rearranging": "winnable", "without_rearranging": "not_winnable"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +119,8 @@ def select_deal(
 def parse_deal_set(data: Any) -> DealSet:
     if not isinstance(data, Mapping):
         raise DealSetInvalid("a deal set must be an object")
-    if data.get("format") != DEAL_SET_FORMAT:
+    fmt = data.get("format")
+    if type(fmt) is not int or fmt != DEAL_SET_FORMAT:
         raise DealSetInvalid(f"a deal set must have format {DEAL_SET_FORMAT}")
     version = _text(data, "version")
     lexicon = _text(data, "lexicon")
@@ -172,10 +175,13 @@ def _rules(raw: Any) -> DealRules:
         raise DealSetInvalid("rules.unit must be 'component' or 'character'") from exc
     size = raw["min_set_size"]
     per_turn = raw["max_dismantles_per_turn"]
-    if isinstance(size, bool) or not isinstance(size, int):
-        raise DealSetInvalid("rules.min_set_size must be an integer")
-    if per_turn is not None and (isinstance(per_turn, bool) or not isinstance(per_turn, int)):
-        raise DealSetInvalid("rules.max_dismantles_per_turn must be an integer or null")
+    low, high = MIN_SET_SIZE_RANGE
+    if type(size) is not int or not low <= size <= high:
+        raise DealSetInvalid(f"rules.min_set_size must be an integer from {low} to {high}")
+    if per_turn is not None and (type(per_turn) is not int or not 1 <= per_turn <= MAX_DISMANTLES_CEILING):
+        raise DealSetInvalid(
+            f"rules.max_dismantles_per_turn must be an integer from 1 to {MAX_DISMANTLES_CEILING} or null"
+        )
     return DealRules(unit=unit, min_set_size=size, max_dismantles_per_turn=per_turn)
 
 
@@ -193,9 +199,11 @@ def _deal(raw: Any, index: int) -> DealSpec:
     pile = _values(raw.get("pile"), f"{where}.pile", allow_empty=True)
     if sum(len(r) for r in racks) + len(pile) > MAX_DEAL_TILES:
         raise DealSetInvalid(f"{where} has more than {MAX_DEAL_TILES} tiles")
-    verification = raw.get("verification", {})
-    if not isinstance(verification, Mapping):
-        raise DealSetInvalid(f"{where}.verification must be an object")
+    verification = raw.get("verification")
+    if not isinstance(verification, Mapping) or any(
+        verification.get(key) != value for key, value in _VERIFIED.items()
+    ):
+        raise DealSetInvalid(f"{where}.verification must record a deal winnable only by taking sets apart")
     return DealSpec(id=deal_id, racks=racks, pile=pile, verification=dict(verification))
 
 

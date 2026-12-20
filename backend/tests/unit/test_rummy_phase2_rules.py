@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from dataclasses import replace
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -225,6 +226,9 @@ class TestConfig:
         assert "deal_set" not in rules
 
 
+_VERIFIED = {"solver": 1, "with_rearranging": "winnable", "without_rearranging": "not_winnable"}
+
+
 def _deal_set(**overrides: Any) -> dict[str, Any]:
     data: dict[str, Any] = {
         "format": 1,
@@ -233,8 +237,8 @@ def _deal_set(**overrides: Any) -> dict[str, Any]:
         "lexicon_version": "components-123",
         "rules": {"unit": "component", "min_set_size": 2, "max_dismantles_per_turn": 2},
         "deals": [
-            {"id": "c01", "racks": [["木", "木"], ["亻", "口"]], "pile": ["目"], "verification": {}},
-            {"id": "c02", "racks": [["木"], ["亻"], ["口"]], "pile": [], "verification": {}},
+            {"id": "c01", "racks": [["木", "木"], ["亻", "口"]], "pile": ["目"], "verification": _VERIFIED},
+            {"id": "c02", "racks": [["木"], ["亻"], ["口"]], "pile": [], "verification": _VERIFIED},
         ],
     }
     data.update(overrides)
@@ -270,11 +274,28 @@ class TestDealSets:
             {"deals": [{"id": "a", "racks": [["木"], ["木木木木木木木木木"]], "pile": []}]},
             {
                 "deals": [
-                    {"id": "a", "racks": [["木"], ["木"]], "pile": []},
-                    {"id": "a", "racks": [["木"], ["木"]], "pile": []},
+                    {"id": "a", "racks": [["木"], ["木"]], "pile": [], "verification": _VERIFIED},
+                    {"id": "a", "racks": [["木"], ["木"]], "pile": [], "verification": _VERIFIED},
                 ]
             },
             {"deals": [{"id": "a", "racks": [["木"] * 150, ["木"] * 51], "pile": []}]},
+            {"format": True},
+            {"rules": {"unit": "component", "min_set_size": 1, "max_dismantles_per_turn": 2}},
+            {"rules": {"unit": "component", "min_set_size": 2, "max_dismantles_per_turn": -5}},
+            {"rules": {"unit": "component", "min_set_size": 2, "max_dismantles_per_turn": 0}},
+            # A deal never put through the solver, or one it did not keep.
+            {"deals": [{"id": "a", "racks": [["木"], ["木"]], "pile": []}]},
+            {"deals": [{"id": "a", "racks": [["木"], ["木"]], "pile": [], "verification": {}}]},
+            {
+                "deals": [
+                    {
+                        "id": "a",
+                        "racks": [["木"], ["木"]],
+                        "pile": [],
+                        "verification": {**_VERIFIED, "without_rearranging": "unknown"},
+                    }
+                ]
+            },
         ],
     )
     def test_a_malformed_set_is_refused(self, broken: dict[str, Any]) -> None:
@@ -304,8 +325,18 @@ class TestDealSets:
             self._select(max_dismantles_per_turn=1)
 
     def test_a_round_wide_limit_is_a_mismatch(self) -> None:
+        parsed = parse_deal_set(_deal_set())
+        # parse_game_config refuses this pairing; select_deal still guards a config built otherwise.
+        config = replace(
+            parse_game_config({**_CONFIG, "max_dismantles_per_turn": 2, "deal_set": "rummy", "deal": "c01"}),
+            max_dismantles=3,
+        )
         with pytest.raises(DealMismatch):
-            self._select(max_dismantles=3)
+            select_deal(parsed, config=config, lexicon_version="components-123", seats=2)
+
+    def test_a_type_with_a_deal_cannot_also_limit_the_whole_round(self) -> None:
+        with pytest.raises(GameConfigInvalid):
+            parse_game_config({**_CONFIG, "max_dismantles": 3, "deal_set": "rummy", "deal": "c01"})
 
     def test_another_roster_size_is_refused_and_says_how_many(self) -> None:
         with pytest.raises(DealMismatch) as caught:
@@ -509,6 +540,53 @@ class TestDealsCommand:
                 ).result
                 is SolveResult.NOT_WINNABLE
             )
+
+    def test_an_existing_set_is_kept_unless_replacing_is_asked_for(self, tmp_path: Path) -> None:
+        lexicon_dir = self._pack_dir(tmp_path)
+        assert self._generate(lexicon_dir).exit_code == 0
+        target = lexicon_dir / "deals" / "rummy-c.json"
+        before = target.read_bytes()
+
+        again = self._generate(lexicon_dir, "--pile-size", "3")
+        assert again.exit_code == 1
+        assert "--replace" in again.output
+        assert target.read_bytes() == before
+
+        assert self._generate(lexicon_dir, "--first-seed", "7", "--replace").exit_code == 0
+        assert target.read_bytes() != before
+
+    def test_a_missing_pack_or_a_bad_unit_is_reported_not_raised(self, tmp_path: Path) -> None:
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        missing = self._generate(empty)
+        assert missing.exit_code == 1
+        assert missing.exception is None or isinstance(missing.exception, SystemExit)
+        assert "lexicon components" in missing.output
+
+        bad_unit = self._generate(self._pack_dir(tmp_path), "--unit", "glyph")
+        assert bad_unit.exit_code == 2
+        assert "--unit" in bad_unit.output
+
+    def test_ids_too_long_are_refused_before_any_solving(self, tmp_path: Path) -> None:
+        lexicon_dir = self._pack_dir(tmp_path)
+        result = CliRunner().invoke(
+            app,
+            [
+                "deals",
+                "generate",
+                "--lexicon-dir",
+                str(lexicon_dir),
+                "--lexicon",
+                "components",
+                "--key",
+                "k" * 40,
+                "--first-seed",
+                str(10**25),
+            ],
+        )
+        assert result.exit_code == 2
+        assert "64 characters" in result.output
+        assert not (lexicon_dir / "deals").exists()
 
     def test_verify_passes_then_fails_once_the_pack_changes(self, tmp_path: Path) -> None:
         lexicon_dir = self._pack_dir(tmp_path)

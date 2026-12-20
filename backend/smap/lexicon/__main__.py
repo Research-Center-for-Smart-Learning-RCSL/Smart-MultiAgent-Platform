@@ -24,8 +24,8 @@ from contexts.activities.domain.game.config import (
     RACK_SIZE_RANGE,
 )
 from contexts.activities.domain.game.deals import DealSpec, parse_deal_set
-from contexts.activities.domain.game.errors import DealSetInvalid, DealUnavailable
-from contexts.activities.domain.game.model import MIN_SET_SIZE_RANGE
+from contexts.activities.domain.game.errors import DealSetInvalid, DealUnavailable, LexiconInvalid
+from contexts.activities.domain.game.model import MIN_SET_SIZE_RANGE, TileUnit
 from contexts.activities.domain.game.solver import SolveResult
 from contexts.activities.infrastructure.deal_set_file import deal_set_path, load_deal_set
 from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack, parse_lexicon_pack
@@ -176,11 +176,24 @@ def deals_generate_cmd(
     tries: Annotated[int, typer.Option("--tries", min=1, help="Candidates to try at most.")] = 200,
     first_seed: Annotated[int, typer.Option("--first-seed", min=0)] = 0,
     budget: Annotated[int, typer.Option("--budget", min=1, help="Solver nodes per verdict.")] = 200_000,
+    replace: Annotated[
+        bool, typer.Option("--replace", help="Overwrite an existing deal set of this key.")
+    ] = False,
 ) -> None:
     """Keep deals a team can win and cannot win without taking sets apart."""
+    target = deal_set_path(lexicon_dir, _checked_key(key))
+    if target.exists() and not replace:
+        # Types name deals by id, and an id does not pin its racks: regenerating a set
+        # silently changes what groups already assigned to it will play.
+        typer.echo(f"{target} exists; pass --replace to overwrite it", err=True)
+        raise typer.Exit(code=1)
+    if unit not in {u.value for u in TileUnit}:
+        raise typer.BadParameter("component or character", param_hint="--unit")
+    prefix = f"{key[:40]}-{seats}p-"
+    if len(f"{prefix}{first_seed + tries - 1}") > 64:
+        raise typer.BadParameter("the deal ids would pass 64 characters", param_hint="--first-seed")
     pack = _pack(lexicon_dir, lexicon)
     rules = deals.rules_for(unit, min_set_size, per_turn)
-    prefix = f"{key[:40]}-{seats}p-"
     kept: list[DealSpec] = []
     tally: dict[str, int] = {}
     for candidate in deals.candidates(
@@ -209,7 +222,7 @@ def deals_generate_cmd(
         typer.echo("no deal was kept; nothing written", err=True)
         raise typer.Exit(code=1)
     deal_set = deals.make_deal_set(lexicon, pack, rules, kept)
-    target = _write_deal_set(lexicon_dir, key, deals.to_json(deal_set))
+    _write_deal_set(lexicon_dir, key, deals.to_json(deal_set))
     typer.echo(f"{target}: {len(kept)} deals, version {deal_set.version}")
 
 
@@ -252,7 +265,11 @@ def _checked_key(key: str) -> str:
 
 
 def _pack(lexicon_dir: Path, key: str) -> PackLexicon:
-    return load_lexicon_pack(lexicon_dir, _checked_key(key))
+    try:
+        return load_lexicon_pack(lexicon_dir, _checked_key(key))
+    except LexiconInvalid as exc:
+        typer.echo(f"lexicon {key}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 def _write_deal_set(lexicon_dir: Path, key: str, data: dict[str, object]) -> Path:
