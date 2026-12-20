@@ -95,6 +95,8 @@ class GameRulesOut(BaseModel):
     unit: Literal["component", "character"]
     min_set_size: int
     max_dismantles: int | None
+    #: Sets one turn may take apart; null when only the round-wide limit applies.
+    max_dismantles_per_turn: int | None = None
     turn_seconds: int
 
 

@@ -28,10 +28,10 @@ DEFAULT_PILE_SIZE = 6
 
 # What a participant may be shown of a type's rules. The deal sizes and the lexicon
 # key stay out: they are operator tuning, and the sizes are visible in play anyway.
-PUBLIC_RULE_KEYS = ("unit", "min_set_size", "max_dismantles", "turn_seconds")
+PUBLIC_RULE_KEYS = ("unit", "min_set_size", "max_dismantles", "max_dismantles_per_turn", "turn_seconds")
 
 _REQUIRED = ("unit", "min_set_size", "turn_seconds", "lexicon")
-_OPTIONAL = ("max_dismantles", "rack_size", "pile_size")
+_OPTIONAL = ("max_dismantles", "max_dismantles_per_turn", "rack_size", "pile_size", "deal_set", "deal")
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +43,10 @@ class GameConfig:
     rack_size: int
     pile_size: int
     lexicon: str
+    max_dismantles_per_turn: int | None = None
+    # The fixed deal every activation of the type plays ([R30.57]). Both or neither.
+    deal_set: str | None = None
+    deal: str | None = None
 
     def rules(self) -> Rules:
         return Rules(
@@ -50,11 +54,17 @@ class GameConfig:
             min_set_size=self.min_set_size,
             max_dismantles=self.max_dismantles,
             turn_seconds=self.turn_seconds,
+            max_dismantles_per_turn=self.max_dismantles_per_turn,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        """The canonical stored form, so resubmitting a config is never a change."""
-        return {
+        """The canonical stored form, so resubmitting a config is never a change.
+
+        The keys added in phase 2 are left out while unset, so a config stored
+        before them is still in canonical form and an edit that does not touch
+        them is still no change.
+        """
+        stored: dict[str, Any] = {
             "unit": self.unit.value,
             "min_set_size": self.min_set_size,
             "max_dismantles": self.max_dismantles,
@@ -63,6 +73,13 @@ class GameConfig:
             "pile_size": self.pile_size,
             "lexicon": self.lexicon,
         }
+        later = {
+            "max_dismantles_per_turn": self.max_dismantles_per_turn,
+            "deal_set": self.deal_set,
+            "deal": self.deal,
+        }
+        stored.update({key: value for key, value in later.items() if value is not None})
+        return stored
 
 
 def public_rules(game_config: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -97,6 +114,17 @@ def parse_game_config(raw: Any) -> GameConfig:
     max_dismantles = raw.get("max_dismantles")
     if max_dismantles is not None:
         max_dismantles = _bounded(raw, "max_dismantles", 1, MAX_DISMANTLES_CEILING)
+    per_turn = raw.get("max_dismantles_per_turn")
+    if per_turn is not None:
+        per_turn = _bounded(raw, "max_dismantles_per_turn", 1, MAX_DISMANTLES_CEILING)
+    deal_set, deal = raw.get("deal_set"), raw.get("deal")
+    if (deal_set is None) != (deal is None):
+        raise GameConfigInvalid("game_config.deal_set and game_config.deal are set together or not at all")
+    for key, value in (("deal_set", deal_set), ("deal", deal)):
+        if value is not None and (not isinstance(value, str) or not LEXICON_KEY.fullmatch(value)):
+            raise GameConfigInvalid(
+                f"game_config.{key} must be 1 to 64 letters, digits, hyphens or underscores"
+            )
     return GameConfig(
         unit=unit,
         min_set_size=_bounded(raw, "min_set_size", 2, 4),
@@ -105,6 +133,9 @@ def parse_game_config(raw: Any) -> GameConfig:
         rack_size=_bounded(raw, "rack_size", *RACK_SIZE_RANGE, default=DEFAULT_RACK_SIZE),
         pile_size=_bounded(raw, "pile_size", *PILE_SIZE_RANGE, default=DEFAULT_PILE_SIZE),
         lexicon=lexicon,
+        max_dismantles_per_turn=per_turn,
+        deal_set=deal_set,
+        deal=deal,
     )
 
 

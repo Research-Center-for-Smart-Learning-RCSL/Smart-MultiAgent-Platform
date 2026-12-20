@@ -3,10 +3,12 @@
 from contexts.activities.domain.game.config import GameConfig, parse_game_config, public_rules
 from contexts.activities.domain.game.deck import Deal, generate_deal, partition_exists, playable_entries
 from contexts.activities.domain.game.engine import (
+    PENALISED_RULE_ERRORS,
     canonical_set,
     draw,
     expire_turns,
     finish,
+    penalty_draw,
     play,
     start_game,
 )
@@ -39,6 +41,7 @@ __all__ = [
     "MAX_SEATS",
     "MAX_SET_SIZE",
     "MIN_SEATS",
+    "PENALISED_RULE_ERRORS",
     "Deal",
     "EndReason",
     "GameConfig",
@@ -61,6 +64,7 @@ __all__ = [
     "generate_deal",
     "parse_game_config",
     "partition_exists",
+    "penalty_draw",
     "play",
     "playable_entries",
     "public_rules",

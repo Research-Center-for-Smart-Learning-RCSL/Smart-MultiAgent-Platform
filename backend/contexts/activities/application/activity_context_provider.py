@@ -537,7 +537,12 @@ def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[st
         f"Tiles in hand (the tiles themselves are private to each player): {racks}. "
         f"Tiles left to draw: {game.pile_count}."
     )
-    limit = "no limit" if game.max_dismantles is None else f"at most {game.max_dismantles}"
+    limits = []
+    if game.max_dismantles_per_turn is not None:
+        limits.append(f"at most {game.max_dismantles_per_turn} in one turn")
+    if game.max_dismantles is not None:
+        limits.append(f"at most {game.max_dismantles} in the whole game")
+    limit = " and ".join(limits) or "no limit"
     lines.append(f"Sets taken apart so far: {game.dismantles_used} ({limit}).")
     shown = game.table[:STATE_MAX_GAME_SETS]
     lines.append(f"Sets on the table ({len(game.table)}):" if game.table else "The table is empty.")

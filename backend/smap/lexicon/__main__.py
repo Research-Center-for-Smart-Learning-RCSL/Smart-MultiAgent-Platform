@@ -1,4 +1,4 @@
-"""`python -m smap.lexicon <components|words>`: build a lexicon pack from the research tables.
+"""`python -m smap.lexicon <components|words|deals>`: lexicon packs and the deals dealt from them.
 
 The packs are written to a directory the deployment mounts read-only; nothing here
 touches the database or the running application.
@@ -16,10 +16,13 @@ from typing import Annotated
 
 import typer
 
+from contexts.activities.domain.game import PackLexicon
 from contexts.activities.domain.game.config import LEXICON_KEY
-from contexts.activities.infrastructure.lexicon_pack import parse_lexicon_pack
+from contexts.activities.domain.game.deals import DealSpec, parse_deal_set
+from contexts.activities.domain.game.solver import SolveResult
+from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack, parse_lexicon_pack
 
-from . import build
+from . import build, deals
 
 app = typer.Typer(
     help="Build Chinese Rummy lexicon packs from the research team's derived tables.",
@@ -58,12 +61,15 @@ def _write(out_dir: Path, key: str, pack: dict[str, object]) -> Path:
     # loads there. Writing through a temporary name and renaming keeps a running game
     # from ever reading half a file (docs/operations.md 7b.3).
     parse_lexicon_pack(pack)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / f"{key}.json"
-    fd, tmp = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
+    return _write_json(out_dir / f"{key}.json", pack)
+
+
+def _write_json(target: Path, data: dict[str, object]) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(pack, ensure_ascii=False, separators=(",", ":")))
+            handle.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
         # mkstemp makes the file owner-only, and the container that reads the mount runs
         # as another user. A pack is not secret (docs/operations.md 7b.4).
         os.chmod(tmp, 0o644)
@@ -128,6 +134,112 @@ def words_cmd(
     pack = build.make_pack("words", character=entries)
     target = _write(out_dir, key, pack)
     typer.echo(f"{target.name}: {len(entries)} words, version {pack['version']}")
+
+
+deals_app = typer.Typer(help="Fixed deals: generate them with the solver, or check a set again.")
+app.add_typer(deals_app, name="deals")
+
+_LexiconDir = Annotated[
+    Path,
+    typer.Option("--lexicon-dir", exists=True, file_okay=False, help="The deployment's lexicon directory."),
+]
+
+
+@deals_app.command("generate")
+def deals_generate_cmd(
+    lexicon_dir: _LexiconDir,
+    lexicon: Annotated[str, typer.Option("--lexicon", help="Pack key the deals are dealt from.")],
+    key: Annotated[str, typer.Option("--key", help="Deal set key, the `deal_set` value of a game type.")],
+    unit: Annotated[str, typer.Option("--unit", help="component or character")] = "component",
+    min_set_size: Annotated[int, typer.Option("--min-set-size", min=2, max=6)] = 2,
+    per_turn: Annotated[int, typer.Option("--max-dismantles-per-turn", min=1, max=99)] = 2,
+    seats: Annotated[int, typer.Option("--seats", min=2, max=6)] = 3,
+    rack_size: Annotated[int, typer.Option("--rack-size", min=1, max=30)] = 8,
+    pile_size: Annotated[int, typer.Option("--pile-size", min=0, max=60)] = 6,
+    count: Annotated[int, typer.Option("--count", min=1, max=1000, help="Deals to keep.")] = 20,
+    tries: Annotated[int, typer.Option("--tries", min=1, help="Candidates to try at most.")] = 200,
+    first_seed: Annotated[int, typer.Option("--first-seed", min=0)] = 0,
+    budget: Annotated[int, typer.Option("--budget", min=1, help="Solver nodes per verdict.")] = 200_000,
+) -> None:
+    """Keep deals a team can win and cannot win without taking sets apart."""
+    pack = _pack(lexicon_dir, lexicon)
+    rules = deals.rules_for(unit, min_set_size, per_turn)
+    prefix = f"{key[:40]}-{seats}p-"
+    kept: list[DealSpec] = []
+    tally: dict[str, int] = {}
+    for candidate in deals.candidates(
+        pack,
+        rules,
+        seats=seats,
+        rack_size=rack_size,
+        pile_size=pile_size,
+        first_seed=first_seed,
+        tries=tries,
+        budget=budget,
+        id_for=lambda seed: f"{prefix}{seed}",
+    ):
+        verdict = f"{candidate.with_rearranging.value}/{candidate.without_rearranging.value}"
+        tally[verdict] = tally.get(verdict, 0) + 1
+        if candidate.spec is not None:
+            kept.append(candidate.spec)
+            typer.echo(f"kept {candidate.spec.id} ({candidate.spec.verification['nodes']} nodes)")
+            if len(kept) >= count:
+                break
+    typer.echo(
+        "verdicts (with/without taking sets apart): "
+        + ", ".join(f"{k} {v}" for k, v in sorted(tally.items()))
+    )
+    if not kept:
+        typer.echo("no deal was kept; nothing written", err=True)
+        raise typer.Exit(code=1)
+    deal_set = deals.make_deal_set(lexicon, pack, rules, kept)
+    target = _write_deal_set(lexicon_dir, key, deals.to_json(deal_set))
+    typer.echo(f"{target}: {len(kept)} deals, version {deal_set.version}")
+
+
+@deals_app.command("verify")
+def deals_verify_cmd(
+    lexicon_dir: _LexiconDir,
+    key: Annotated[str, typer.Option("--key", help="Deal set key.")],
+    budget: Annotated[int, typer.Option("--budget", min=1)] = 200_000,
+) -> None:
+    """Check a deal set against the pack now on disk and solve every deal again."""
+    path = lexicon_dir / "deals" / f"{_checked_key(key)}.json"
+    deal_set = parse_deal_set(json.loads(path.read_text(encoding="utf-8")))
+    pack = _pack(lexicon_dir, deal_set.lexicon)
+    failed = 0
+    if pack.version != deal_set.lexicon_version:
+        typer.echo(
+            f"pack {deal_set.lexicon} is {pack.version}, the set was made for {deal_set.lexicon_version}"
+        )
+        failed += 1
+    for spec in deal_set.deals:
+        with_, without, _ = deals.judge(
+            pack, deal_set.rules, [list(r) for r in spec.racks], list(spec.pile), budget=budget
+        )
+        ok = with_ is SolveResult.WINNABLE and without is SolveResult.NOT_WINNABLE
+        failed += not ok
+        typer.echo(f"{'ok  ' if ok else 'FAIL'} {spec.id}: {with_.value}/{without.value}")
+    if failed:
+        raise typer.Exit(code=1)
+
+
+def _checked_key(key: str) -> str:
+    if not LEXICON_KEY.fullmatch(key):
+        raise typer.BadParameter(
+            "a key is 1 to 64 letters, digits, hyphens or underscores", param_hint="--key"
+        )
+    return key
+
+
+def _pack(lexicon_dir: Path, key: str) -> PackLexicon:
+    return load_lexicon_pack(lexicon_dir, _checked_key(key))
+
+
+def _write_deal_set(lexicon_dir: Path, key: str, data: dict[str, object]) -> Path:
+    # The server's own reader decides what a valid set is, as for packs.
+    parse_deal_set(data)
+    return _write_json(lexicon_dir / "deals" / f"{_checked_key(key)}.json", data)
 
 
 if __name__ == "__main__":

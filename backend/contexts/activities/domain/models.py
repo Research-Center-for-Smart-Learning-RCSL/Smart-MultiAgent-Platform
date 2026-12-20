@@ -912,6 +912,7 @@ class RoomGameState:
     pile_count: int
     dismantles_used: int
     max_dismantles: int | None
+    max_dismantles_per_turn: int | None
     unit: str
     min_set_size: int
     #: ``(subject id, tiles held)`` in seat order.

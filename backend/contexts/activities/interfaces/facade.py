@@ -621,6 +621,7 @@ class ActivitiesFacade:
             pile_count=view.pile_count,
             dismantles_used=view.dismantles_used,
             max_dismantles=view.rules["max_dismantles"],
+            max_dismantles_per_turn=view.rules["max_dismantles_per_turn"],
             unit=view.rules["unit"],
             min_set_size=view.rules["min_set_size"],
             racks=tuple((s.subject_id, s.rack_count) for s in view.seats),

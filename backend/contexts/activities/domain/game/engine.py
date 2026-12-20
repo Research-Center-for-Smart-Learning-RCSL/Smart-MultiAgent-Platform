@@ -113,6 +113,8 @@ def play(
     old = set(state.table)
     removed = tuple(s for s in state.table if s not in new)
     added = tuple(s for s in sorted(new_sets) if s not in old)
+    if rules.max_dismantles_per_turn is not None and len(removed) > rules.max_dismantles_per_turn:
+        raise DismantleLimitExceeded
     if rules.max_dismantles is not None and state.dismantles_used + len(removed) > rules.max_dismantles:
         raise DismantleLimitExceeded
 
@@ -142,6 +144,24 @@ def draw(state: GameState, *, seat: int, base_version: int, now: dt.datetime) ->
     """Take the top tile and end the turn; with an empty pile this is a pass."""
     _guard(state, seat, base_version)
     return _draw_turn(state, automatic=False, next_turn_starts=now)
+
+
+# A play refused for one of these broke a rule of the game, and it costs the turn
+# ([R30.51]). Every other refusal is about the request itself (a stale version, a
+# tile the player does not hold, a table tile left out), which the board prevents
+# and a race can cause, so it costs nothing.
+PENALISED_RULE_ERRORS: tuple[type[Exception], ...] = (
+    InvalidSet,
+    SetTooSmall,
+    SetTooLarge,
+    DismantleLimitExceeded,
+)
+
+
+def penalty_draw(state: GameState, *, seat: int, base_version: int, now: dt.datetime) -> Outcome:
+    """End the turn of a player whose play was refused, as a draw marked as a penalty."""
+    _guard(state, seat, base_version)
+    return _draw_turn(state, automatic=False, next_turn_starts=now, penalty=True)
 
 
 def expire_turns(state: GameState, *, now: dt.datetime) -> tuple[GameState, tuple[Move, ...]]:
@@ -208,7 +228,9 @@ def _check_set(state: GameState, lexicon: Lexicon, index: int, tiles: tuple[int,
         raise InvalidSet(set_index=index)
 
 
-def _draw_turn(state: GameState, *, automatic: bool, next_turn_starts: dt.datetime) -> Outcome:
+def _draw_turn(
+    state: GameState, *, automatic: bool, next_turn_starts: dt.datetime, penalty: bool = False
+) -> Outcome:
     seat = state.seat
     hands = list(state.hands)
     if state.pile:
@@ -227,7 +249,7 @@ def _draw_turn(state: GameState, *, automatic: bool, next_turn_starts: dt.dateti
         passes_in_row=passes,
         version=state.version + 1,
     )
-    move = Move(kind=kind, seat=seat, turn=state.turn, automatic=automatic)
+    move = Move(kind=kind, seat=seat, turn=state.turn, automatic=automatic, penalty=penalty)
     holders = sum(1 for hand in hands if hand)
     if kind is MoveKind.PASS and passes >= holders:
         return Outcome(replace(moved, status=GameStatus.FINISHED, end_reason=EndReason.STALLED), move)

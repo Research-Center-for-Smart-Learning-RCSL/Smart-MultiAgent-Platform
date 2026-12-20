@@ -125,3 +125,25 @@ class DeckGenerationError(ActivitiesError):
     """No deal satisfying the constraints could be built from the lexicon."""
 
     code = "activities/game-deck-generation"
+
+
+class DealSetInvalid(ActivitiesError):
+    """A deal set file is malformed (503 at start: the server's data is at fault)."""
+
+    code = "activities/deal-set-invalid"
+
+
+class DealUnavailable(ActivitiesError):
+    """The deal a game type names cannot be found on this server (503)."""
+
+    code = "activities/deal-unavailable"
+
+
+class DealMismatch(ActivitiesError):
+    """The named deal cannot be played here: other pack, other rules or other seat count (409)."""
+
+    code = "activities/deal-mismatch"
+
+    def __init__(self, message: str = "", *, seats_required: int | None = None) -> None:
+        super().__init__(message or self.code)
+        self.seats_required = seats_required

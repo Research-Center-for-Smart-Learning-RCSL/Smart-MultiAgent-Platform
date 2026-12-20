@@ -7806,6 +7806,17 @@
             ],
             "title": "Max Dismantles"
           },
+          "max_dismantles_per_turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Dismantles Per Turn"
+          },
           "min_set_size": {
             "title": "Min Set Size",
             "type": "integer"

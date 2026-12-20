@@ -1246,6 +1246,7 @@ def _game_state(
     to_move: uuid.UUID | None = _P2,
     unit: str = "component",
     max_dismantles: int | None = 2,
+    max_dismantles_per_turn: int | None = None,
     deadline: dt.datetime = _STARTED + dt.timedelta(minutes=1, seconds=30),
     table: tuple[tuple[str, ...], ...] = (("氵", "每"), ("木", "木", "木")),
 ) -> RoomGameState:
@@ -1258,6 +1259,7 @@ def _game_state(
         pile_count=3,
         dismantles_used=1,
         max_dismantles=max_dismantles,
+        max_dismantles_per_turn=max_dismantles_per_turn,
         unit=unit,
         min_set_size=2,
         racks=((_P1, 5), (_P2, 6), (_P3, 4)),
@@ -1286,7 +1288,7 @@ class TestGameSection:
             f"{subject_code(_P1)} holds 5, {subject_code(_P2)} holds 6, {subject_code(_P3)} holds 4" in text
         )
         assert "Tiles left to draw: 3." in text
-        assert "Sets taken apart so far: 1 (at most 2)." in text
+        assert "Sets taken apart so far: 1 (at most 2 in the whole game)." in text
         assert "Sets on the table (2):" in text
         assert "- 氵+每" in text
         assert "- 木+木+木" in text
@@ -1298,6 +1300,12 @@ class TestGameSection:
 
     def test_an_unlimited_game_says_so(self) -> None:
         assert "(no limit)" in _render_game(_game_state(max_dismantles=None))
+
+    def test_a_per_turn_limit_is_stated_as_one(self) -> None:
+        text = _render_game(_game_state(max_dismantles=None, max_dismantles_per_turn=2))
+        assert "Sets taken apart so far: 1 (at most 2 in one turn)." in text
+        both = _render_game(_game_state(max_dismantles=5, max_dismantles_per_turn=2))
+        assert "(at most 2 in one turn and at most 5 in the whole game)" in both
 
     def test_an_empty_table_is_said_not_listed(self) -> None:
         text = _render_game(_game_state(table=()))

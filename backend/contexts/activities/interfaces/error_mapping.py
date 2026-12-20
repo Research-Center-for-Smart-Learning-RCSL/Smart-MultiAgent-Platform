@@ -231,6 +231,21 @@ _MAP: ErrorMap = {
         422,
         "A game could not be dealt from the word list",
     ),
+    game_errors.DealSetInvalid: (
+        "activities/deal-set-invalid",
+        503,
+        "The deals for this game are not available",
+    ),
+    game_errors.DealUnavailable: (
+        "activities/deal-unavailable",
+        503,
+        "The deal for this game is not available",
+    ),
+    game_errors.DealMismatch: (
+        "activities/deal-mismatch",
+        409,
+        "The deal for this game cannot be played here",
+    ),
 }
 
 
@@ -246,6 +261,8 @@ def _extras(exc: Exception) -> dict[str, Any]:
         extras["field"] = exc.field
     if isinstance(exc, game_errors.GameRuleError) and exc.set_index is not None:
         extras["set_index"] = exc.set_index
+    if isinstance(exc, game_errors.DealMismatch) and exc.seats_required is not None:
+        extras["seats_required"] = exc.seats_required
     return extras
 
 

@@ -77,6 +77,7 @@ def build_view(stored: StoredGame, viewer_subject_id: uuid.UUID | None) -> GameV
             "unit": state.rules.unit.value,
             "min_set_size": state.rules.min_set_size,
             "max_dismantles": state.rules.max_dismantles,
+            "max_dismantles_per_turn": state.rules.max_dismantles_per_turn,
             "turn_seconds": state.rules.turn_seconds,
         },
         turn=state.turn,

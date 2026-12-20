@@ -193,7 +193,13 @@ _GAME_CONFIG: dict[str, Any] = {
     "pile_size": 6,
     "lexicon": "private-pack-name",
 }
-_PUBLIC_RULES = {"unit": "component", "min_set_size": 3, "max_dismantles": 2, "turn_seconds": 90}
+_PUBLIC_RULES = {
+    "unit": "component",
+    "min_set_size": 3,
+    "max_dismantles": 2,
+    "max_dismantles_per_turn": None,
+    "turn_seconds": 90,
+}
 
 
 def test_a_game_type_shows_its_rules_and_nothing_of_the_deal() -> None:

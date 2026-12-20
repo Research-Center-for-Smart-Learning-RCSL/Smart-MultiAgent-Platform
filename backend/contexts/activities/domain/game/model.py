@@ -51,15 +51,18 @@ class MoveKind(StrEnum):
 class Rules:
     """The constraints a type configures ([R30.50]).
 
-    ``max_dismantles`` caps how many sets the team may take apart over the whole
-    round, not per turn: the limit is what forces the team to plan a rearrangement
-    together instead of one player reshuffling the table alone.
+    ``max_dismantles_per_turn`` caps the sets one play may take apart; it is the
+    limit the study uses, because a limit over the whole round ended rearrangement
+    after two turns. ``max_dismantles`` is the older limit over the whole round, still
+    enforced when a stored configuration sets it. Zero per turn forbids taking any set
+    apart, which is how the deal solver asks whether a deal needs rearrangement.
     """
 
     unit: TileUnit
     min_set_size: int
     max_dismantles: int | None
     turn_seconds: int
+    max_dismantles_per_turn: int | None = None
 
     def __post_init__(self) -> None:
         low, high = _MIN_SET_SIZE_RANGE
@@ -67,6 +70,8 @@ class Rules:
             raise GameConfigInvalid(f"min_set_size must be between {low} and {high}")
         if self.max_dismantles is not None and self.max_dismantles < 1:
             raise GameConfigInvalid("max_dismantles must be null or a positive integer")
+        if self.max_dismantles_per_turn is not None and self.max_dismantles_per_turn < 0:
+            raise GameConfigInvalid("max_dismantles_per_turn must be null or not negative")
         if not 1 <= self.turn_seconds <= _MAX_TURN_SECONDS:
             raise GameConfigInvalid(f"turn_seconds must be between 1 and {_MAX_TURN_SECONDS}")
 
@@ -108,7 +113,8 @@ class Move:
     """What one committed turn did, for the public move log ([R30.53]).
 
     A draw records that a tile was drawn but never which one: the identity of a
-    drawn tile is private until it is played.
+    drawn tile is private until it is played. ``penalty`` marks the draw that ends a
+    turn whose play was refused for a rule of the game.
     """
 
     kind: MoveKind
@@ -118,6 +124,7 @@ class Move:
     added: tuple[tuple[int, ...], ...] = ()
     removed: tuple[tuple[int, ...], ...] = ()
     placed: int = 0
+    penalty: bool = False
 
 
 @dataclass(frozen=True, slots=True)
