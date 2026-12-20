@@ -180,18 +180,31 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
       if (tick !== previous) void reload()
     },
   )
+  // Leading and trailing: the first staging is read at once, anything arriving in the
+  // window is read once at its end, and that read opens the next window.
   let stagedReread: ReturnType<typeof setTimeout> | undefined
+  let stagedPending = false
+  function openStagedWindow(): void {
+    stagedReread = setTimeout(() => {
+      stagedReread = undefined
+      if (!stagedPending) return
+      stagedPending = false
+      if (myTurn.value) return
+      void reload()
+      openStagedWindow()
+    }, STAGED_REREAD_MS)
+  }
   watch(
     () => store.getGameSignal(chatroomId()).stagedTick,
     (tick, previous) => {
       // The player on turn already holds their own arrangement.
-      if (tick === previous || myTurn.value || stagedReread !== undefined) return
+      if (tick === previous || myTurn.value) return
+      if (stagedReread !== undefined) {
+        stagedPending = true
+        return
+      }
       void reload()
-      stagedReread = setTimeout(() => {
-        stagedReread = undefined
-        // Staging that arrived inside the window is read once, at its end.
-        if (store.getGameSignal(chatroomId()).stagedTick !== tick && !myTurn.value) void reload()
-      }, STAGED_REREAD_MS)
+      openStagedWindow()
     },
   )
   onScopeDispose(() => clearTimeout(stagedReread))
@@ -228,7 +241,15 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
       const game = state.value
       const before = staging.value
       const sameGame = previous !== undefined && previous[0] === gameId
+      // A re-read at the same version (focus, reconnect, someone's staging) changes
+      // the data but not the table this arrangement is built on: keep the arrangement.
+      if (sameGame && previous[1] === version && before) return
       const moved = sameGame && previous[1] !== version
+      if (moved && !ownWrite && penalised.value) {
+        // Someone else has moved since the refused play; the notice has had its turn.
+        penalised.value = false
+        errorKey.value = null
+      }
       if (
         moved &&
         !ownWrite &&
@@ -361,15 +382,17 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   const stagingKey = (s: Staging): string => JSON.stringify([s.sets, s.loose])
   // What the room was last shown for this version; a fresh turn shows the table.
   let shownKey: string | null = null
-  let shownVersion: number | null = null
+  let shownTurn: string | null = null
   let stagingTimer: ReturnType<typeof setTimeout> | undefined
   watch(
-    () => [staging.value, state.value?.version, myTurn.value, pending.value] as const,
-    ([s, version, mine, busy]) => {
+    () => [staging.value, state.value?.game_id, state.value?.version, myTurn.value, pending.value] as const,
+    ([s, gameId, version, mine, busy]) => {
       clearTimeout(stagingTimer)
       if (!s || version === undefined || !mine || busy) return
-      if (shownVersion !== version) {
-        shownVersion = version
+      // Versions restart with every round, so a turn is the game and its version.
+      const turn = `${gameId}:${version}`
+      if (shownTurn !== turn) {
+        shownTurn = turn
         shownKey = stagingKey(stage(serverTable.value, []))
       }
       const key = stagingKey(s)

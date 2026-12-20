@@ -409,6 +409,77 @@ describe('showing the room the arrangement ([R30.56])', () => {
     expect(getGameMock).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the viewer’s unsent arrangement through a re-read at the same version', async () => {
+    const { game } = await mountComposable()
+    game.select(2)
+    game.addToSet(0)
+    // The server now returns the viewer's own uploaded staging, so the re-read differs.
+    getGameMock.mockResolvedValue(
+      buildGameState({ staging: { seat: 1, sets: [[{ id: 10, value: '木' }, { id: 11, value: '木' }, { id: 2, value: '木' }]], loose: [] } }),
+    )
+    await game.reload()
+
+    expect(game.staging.value?.sets).toEqual([[10, 11, 2]])
+    expect(game.refreshedNotice.value).toBe(false)
+  })
+
+  it('reads steady staging at most once per window, whatever its pace', async () => {
+    vi.useFakeTimers()
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    const { store } = await mountComposable()
+    getGameMock.mockClear()
+    const reads: number[] = []
+    getGameMock.mockImplementation(async () => {
+      reads.push(Date.now())
+      return buildGameState({ seat: 0 })
+    })
+    for (let i = 0; i < 10; i += 1) {
+      store.applyGameStaged(ROOM, { activationId: 'act_1', version: 3 })
+      await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS)
+    }
+    await vi.advanceTimersByTimeAsync(STAGED_REREAD_MS * 2)
+
+    for (let i = 1; i < reads.length; i += 1) {
+      expect(reads[i]! - reads[i - 1]!).toBeGreaterThanOrEqual(STAGED_REREAD_MS)
+    }
+    expect(reads.length).toBeGreaterThan(1)
+  })
+
+  it('shows a fresh round the same arrangement again although its version number repeats', async () => {
+    vi.useFakeTimers()
+    putStagingMock.mockResolvedValue(undefined)
+    const { game } = await mountComposable()
+    game.select(2)
+    game.addToSet(0)
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS + 10)
+    expect(putStagingMock).toHaveBeenCalledTimes(1)
+
+    getGameMock.mockResolvedValue(buildGameState({ game_id: 'g_2' }))
+    await game.reload()
+    game.select(2)
+    game.addToSet(0)
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS + 10)
+    expect(putStagingMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the refused-play notice once someone else has moved', async () => {
+    const { game } = await mountComposable()
+    playMock.mockResolvedValue({
+      accepted: false,
+      rejection: { code: 'activities/game-invalid-set', set_index: 0 },
+      state: buildGameState({ version: 4, seat: 2 }),
+    })
+    game.select(2)
+    game.addToSet(0)
+    await game.play()
+    expect(game.penalised.value).toBe(true)
+
+    getGameMock.mockResolvedValue(buildGameState({ version: 5, seat: 0 }))
+    await game.reload()
+    expect(game.penalised.value).toBe(false)
+    expect(game.errorKey.value).toBeNull()
+  })
+
   it('shows another player’s staging, never the viewer’s own echo', async () => {
     const staged = { seat: 0, sets: [[{ id: 10, value: '木' }]], loose: [{ id: 11, value: '木' }] }
     getGameMock.mockResolvedValue(buildGameState({ seat: 0, staging: staged }))

@@ -428,9 +428,57 @@ describe('phase 2 board parts ([R30.56])', () => {
     await flushPromises()
 
     expect(w.get('[data-testid="game-refused"]').text()).toBe(
-      'A set in your play was not a valid word, so your turn ended and you drew a tile.',
+      'A set in your play was not a valid word. Your turn ended and you drew a tile.',
     )
     expect(w.find('[data-testid="game-error"]').exists()).toBe(false)
+  })
+
+  it('says nothing was drawn when a refused play met an empty pile', async () => {
+    const w = await mountBoard()
+    const passed = { n: 4, turn: 4, seat: 1, kind: 'pass' as const, automatic: false, penalty: true, placed: 0, added: [], removed: [] }
+    playMock.mockResolvedValue({
+      accepted: false,
+      rejection: { code: 'activities/game-set-too-small', set_index: 0 },
+      state: buildGameState({ version: 4, seat: 2, pile_count: 0, recent_moves: [passed] }),
+    })
+    await rackTile(w, 'Tile 木').trigger('click')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+    await w.get('[data-testid="game-play"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-testid="game-refused"]').text()).toBe(
+      'A set in your play had too few tiles. Your turn ended; the pile was empty, so you drew nothing.',
+    )
+    expect(w.get('[data-testid="game-log-item"]').text()).toBe(
+      "Turn 4 Bob (you)'s play broke a rule; the pile was empty, so the turn passed",
+    )
+  })
+
+  it('keeps keyboard focus on a character while it is moved along a word', async () => {
+    getGameMock.mockResolvedValue(
+      buildGameState({
+        rules: { unit: 'character', min_set_size: 2, max_dismantles: null, turn_seconds: 90 },
+        table: [[word(10, '腦'), word(11, '電'), word(12, '人')]],
+        table_forms: [[]],
+      }),
+    )
+    mounted = await renderView(GameBoard, {
+      props: { chatroomId: ROOM, activationId: 'act_1', participantNames: NAMES },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const right = () => mounted!.get('[data-testid="game-set"] [data-tile="10"] [data-testid="game-move-right"]')
+    ;(right().element as HTMLElement).focus()
+    await right().trigger('click')
+    await flushPromises()
+
+    expect(document.activeElement).toBe(right().element)
+    await right().trigger('click')
+    await flushPromises()
+    const faces = mounted.get('[data-testid="game-set"]').findAll('button.game-tile').map((b) => b.text())
+    expect(faces).toEqual(['電', '人', '腦'])
+    // At the end of the word there is no right arrow left; focus lands on its left one.
+    expect((document.activeElement as HTMLElement).dataset.testid).toBe('game-move-left')
   })
 
   it('previews the sets taken apart against the per-turn limit', async () => {

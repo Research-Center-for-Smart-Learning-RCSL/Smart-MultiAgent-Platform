@@ -2,7 +2,7 @@
 // One set on the table ([R30.56]): its tiles, what it forms once committed, and the
 // controls for the player arranging it. `forms` is passed only for a set the server
 // has accepted, so a staged set never says whether it is valid before it is sent.
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/vue/24/outline'
 import { SButton } from '@shared/ui'
@@ -30,7 +30,7 @@ const props = withDefaults(
   { forms: null, selected: () => new Set<number>(), editable: false, reorderable: false, bad: false, canAdd: false },
 )
 
-defineEmits<{
+const emit = defineEmits<{
   toggle: [id: number]
   add: []
   takeApart: []
@@ -38,6 +38,23 @@ defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+const root = ref<HTMLElement | null>(null)
+
+/** Move a tile and keep keyboard focus on it, so a word can be reordered by
+ *  pressing the same arrow again: the moved button is re-rendered, not kept. */
+async function move(tileId: number, from: number, to: number, direction: 'left' | 'right'): Promise<void> {
+  emit('move', from, to)
+  await nextTick()
+  const slot = root.value?.querySelector(`[data-tile="${tileId}"]`)
+  const back = direction === 'left' ? 'right' : 'left'
+  // At an end of the word the arrow pressed is gone; the way back is the next best place.
+  const target =
+    slot?.querySelector<HTMLElement>(`[data-testid="game-move-${direction}"]`) ??
+    slot?.querySelector<HTMLElement>(`[data-testid="game-move-${back}"]`) ??
+    slot?.querySelector<HTMLElement>('button.game-tile')
+  target?.focus()
+}
 
 const label = computed(() =>
   t('activities.game.setContents', { n: props.index + 1, faces: props.tiles.map((tile) => tile.face).join(' ') }),
@@ -47,6 +64,7 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
 
 <template>
   <li
+    ref="root"
     class="game-set"
     :class="{ 'game-set--bad': bad }"
     :aria-label="label"
@@ -59,6 +77,7 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
             v-for="(tile, position) in tiles"
             :key="tile.id"
             class="game-set__slot"
+            :data-tile="tile.id"
           >
             <SButton
               v-if="reorderable && position > 0"
@@ -67,7 +86,7 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
               icon-only
               :aria-label="t('activities.game.moveLeft', { face: tile.face })"
               data-testid="game-move-left"
-              @click="$emit('move', position, position - 1)"
+              @click="move(tile.id, position, position - 1, 'left')"
             >
               <ChevronLeftIcon
                 class="game-set__icon"
@@ -88,7 +107,7 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
               icon-only
               :aria-label="t('activities.game.moveRight', { face: tile.face })"
               data-testid="game-move-right"
-              @click="$emit('move', position, position + 1)"
+              @click="move(tile.id, position, position + 1, 'right')"
             >
               <ChevronRightIcon
                 class="game-set__icon"

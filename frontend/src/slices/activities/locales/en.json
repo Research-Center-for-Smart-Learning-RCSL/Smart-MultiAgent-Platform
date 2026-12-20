@@ -340,16 +340,16 @@
       "moveLeft": "Move {face} left",
       "moveRight": "Move {face} right",
       "takenApartThisTurn": "Sets taken apart this turn: {used} of {max}",
-      "penaltyWarning": "A play that breaks a rule ends your turn, and you draw a tile instead.",
+      "penaltyWarning": "A play that breaks a rule ends your turn, and you draw a tile instead if any are left.",
       "othersStaging": "{name} is arranging (not played yet)",
       "othersLoose": "Taken from the table:",
       "ruleDismantlePerTurn": "At most {max} sets may be taken apart in one turn",
       "refused": {
-        "invalidSet": "A set in your play was not a valid word, so your turn ended and you drew a tile.",
-        "setTooSmall": "A set in your play had too few tiles, so your turn ended and you drew a tile.",
-        "setTooLarge": "A set in your play had too many tiles, so your turn ended and you drew a tile.",
-        "dismantleLimit": "Your play took apart too many sets, so your turn ended and you drew a tile.",
-        "generic": "Your play broke a rule, so your turn ended and you drew a tile."
+        "invalidSet": "A set in your play was not a valid word.",
+        "setTooSmall": "A set in your play had too few tiles.",
+        "setTooLarge": "A set in your play had too many tiles.",
+        "dismantleLimit": "Your play took apart too many sets.",
+        "generic": "Your play broke a rule."
       },
       "log": {
         "title": "Recent moves",
@@ -360,7 +360,8 @@
         "drawTimeout": "{name} ran out of time and drew a tile",
         "pass": "{name} passed",
         "passTimeout": "{name} ran out of time and passed",
-        "penalty": "{name}'s play broke a rule, so they drew a tile"
+        "penalty": "{name}'s play broke a rule, so they drew a tile",
+        "penaltyPass": "{name}'s play broke a rule; the pile was empty, so the turn passed"
       },
       "summary": {
         "title": "How the game went",
@@ -380,8 +381,10 @@
         "setWord": "A set is characters that read as a real word, in order.",
         "turn": "On your turn, place at least one of your tiles on the table, or draw a tile.",
         "rearrange": "You may take sets on the table apart and rebuild them, but every tile on the table must stay on the table.",
-        "penalty": "If your play breaks a rule, your turn ends and you draw a tile instead."
-      }
+        "penalty": "If your play breaks a rule, your turn ends and you draw a tile instead, if any are left."
+      },
+      "refusedDrew": "Your turn ended and you drew a tile.",
+      "refusedPassed": "Your turn ended; the pile was empty, so you drew nothing."
     }
   }
 }

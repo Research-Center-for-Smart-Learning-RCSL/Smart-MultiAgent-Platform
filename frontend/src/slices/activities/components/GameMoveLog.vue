@@ -25,7 +25,10 @@ function line(move: MoveOut): string {
       ? t('activities.game.log.playRearranged', { name, added: faces(move.added), removed: faces(move.removed) })
       : t('activities.game.log.play', { name, added: faces(move.added) })
   }
-  if (move.penalty) return t('activities.game.log.penalty', { name })
+  if (move.penalty) {
+    // With the pile empty a penalty draws nothing and is recorded as a pass.
+    return move.kind === 'pass' ? t('activities.game.log.penaltyPass', { name }) : t('activities.game.log.penalty', { name })
+  }
   if (move.kind === 'draw') {
     return move.automatic ? t('activities.game.log.drawTimeout', { name }) : t('activities.game.log.draw', { name })
   }

@@ -340,16 +340,16 @@
       "moveLeft": "把 {face} 往左移",
       "moveRight": "把 {face} 往右移",
       "takenApartThisTurn": "這一回合已拆開：{used} / {max} 組",
-      "penaltyWarning": "出牌不符規則時，這一回合會結束，並改為抽一張牌。",
+      "penaltyWarning": "出牌不符規則時，這一回合會結束，牌堆還有牌的話改為抽一張牌。",
       "othersStaging": "{name} 正在排列（尚未出牌）",
       "othersLoose": "從桌面拆下的牌：",
       "ruleDismantlePerTurn": "每一回合最多可拆開 {max} 組",
       "refused": {
-        "invalidSet": "你出的牌中有一組不是正確的詞語，這一回合結束，你抽了一張牌。",
-        "setTooSmall": "你出的牌中有一組牌太少，這一回合結束，你抽了一張牌。",
-        "setTooLarge": "你出的牌中有一組牌太多，這一回合結束，你抽了一張牌。",
-        "dismantleLimit": "你拆開的組合太多，這一回合結束，你抽了一張牌。",
-        "generic": "你出的牌不符規則，這一回合結束，你抽了一張牌。"
+        "invalidSet": "你出的牌中有一組不是正確的詞語。",
+        "setTooSmall": "你出的牌中有一組牌太少。",
+        "setTooLarge": "你出的牌中有一組牌太多。",
+        "dismantleLimit": "你拆開的組合太多。",
+        "generic": "你出的牌不符規則。"
       },
       "log": {
         "title": "最近的動作",
@@ -360,7 +360,8 @@
         "drawTimeout": "{name} 時間到，自動抽了一張牌",
         "pass": "{name} 跳過",
         "passTimeout": "{name} 時間到，自動跳過",
-        "penalty": "{name} 出牌不符規則，改為抽一張牌"
+        "penalty": "{name} 出牌不符規則，改為抽一張牌",
+        "penaltyPass": "{name} 出牌不符規則；牌堆已空，這一回合跳過"
       },
       "summary": {
         "title": "這場遊戲的結果",
@@ -380,8 +381,10 @@
         "setWord": "一組是依順序能讀成一個真實詞語的字。",
         "turn": "輪到你時，至少放一張自己的牌到桌面上，或是抽一張牌。",
         "rearrange": "你可以拆開桌面上的組合再重組，但桌面上的牌都必須留在桌面上。",
-        "penalty": "出牌不符規則時，這一回合會結束，並改為抽一張牌。"
-      }
+        "penalty": "出牌不符規則時，這一回合會結束，牌堆還有牌的話改為抽一張牌。"
+      },
+      "refusedDrew": "這一回合結束，你抽了一張牌。",
+      "refusedPassed": "這一回合結束；牌堆已經空了，所以沒有抽牌。"
     }
   }
 }

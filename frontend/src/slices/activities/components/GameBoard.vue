@@ -105,8 +105,12 @@ const takenApartLine = computed(() => {
 const REFUSED_KEYS = new Set(['invalidSet', 'setTooSmall', 'setTooLarge', 'dismantleLimit'])
 const refusedLine = computed(() => {
   const key = game.errorKey.value
-  if (!game.penalised.value || !key) return null
-  return t(`activities.game.refused.${REFUSED_KEYS.has(key) ? key : 'generic'}`)
+  const current = state.value
+  if (!game.penalised.value || !key || !current) return null
+  const reason = t(`activities.game.refused.${REFUSED_KEYS.has(key) ? key : 'generic'}`)
+  const penalty = [...current.recent_moves].reverse().find((m) => m.penalty && m.seat === current.my_seat)
+  const outcome = penalty?.kind === 'pass' ? t('activities.game.refusedPassed') : t('activities.game.refusedDrew')
+  return `${reason} ${outcome}`
 })
 
 const namesBySeat = computed<Record<number, string>>(() =>
@@ -303,7 +307,7 @@ function tileLabel(id: number): string {
         >
           <GameSetRow
             v-for="(ids, index) in game.staging.value.sets"
-            :key="`${index}:${ids.join(',')}`"
+            :key="index"
             :index="index"
             :tiles="setTiles(ids)"
             :forms="committedForms.get(setKey(ids, unit)) ?? null"
