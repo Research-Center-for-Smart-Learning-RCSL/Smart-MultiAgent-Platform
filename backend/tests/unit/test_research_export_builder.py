@@ -26,6 +26,7 @@ from contexts.activities.domain.subject_code import (
     workspace_code,
 )
 from contexts.conversation.application.research_export_builder import (
+    GameAttemptRow,
     GameMoveRow,
     GameRow,
     MessageRow,
@@ -201,7 +202,7 @@ class TestNoFullIds:
         assert json.loads(files["observations.json"])[0]["room_code"] == room_code(_ROOM_2)
         assert list(json.loads(files["transcripts.json"])) == [room_code(_ROOM_1)]
         manifest = json.loads(files["manifest.json"])
-        assert manifest["schema_version"] == 5
+        assert manifest["schema_version"] == 6
         assert manifest["workspace_code"] == workspace_code(_WORKSPACE)
         assert "workspace_id" not in manifest
         assert room_code(_ROOM_1) == f"r:{str(_ROOM_1)[:8]}"
@@ -502,7 +503,7 @@ def _game_files(games: list[GameRow]) -> dict[str, str]:
 
 
 class TestGameFiles:
-    """AC-12: schema 5, one summary row per game, a public move log, no rack data."""
+    """AC-12: schema 6, one summary row per game, a public move log, no rack data."""
 
     def test_the_bundle_always_carries_both_game_files(self) -> None:
         files = _game_files([])
@@ -510,7 +511,8 @@ class TestGameFiles:
         assert _csv(files["game_summary.csv"]) == []
         assert _csv(files["game_moves.csv"]) == []
         manifest = json.loads(files["manifest.json"])
-        assert (manifest["schema_version"], manifest["game_count"]) == (5, 0)
+        assert (manifest["schema_version"], manifest["game_count"]) == (6, 0)
+        assert _csv(files["game_attempts.csv"]) == []
 
     def test_the_manifest_counts_games(self) -> None:
         manifest = json.loads(_game_files([_game(), _game(activation_id=uuid.uuid4())])["manifest.json"])
@@ -531,6 +533,8 @@ class TestGameFiles:
         assert row["end_reason"] == "all_racks_empty"
         assert row["duration_s"] == "600.0"
         assert row["lexicon_version"] == "parts-3"
+        assert (row["deal_set"], row["deal"]) == ("", "")
+        assert (row["penalties"], row["rejected_attempts"]) == ("0", "0")
         assert (row["unit"], row["min_set_size"], row["turn_seconds"]) == ("component", "2", "90")
         assert json.loads(row["config_json"])["lexicon"] == "parts"
 
@@ -565,6 +569,7 @@ class TestGameFiles:
         assert [r["subject_kind"] for r in rows] == ["guest", "user", "guest", "guest"]
         assert [r["action"] for r in rows] == ["play", "draw", "pass", "play"]
         assert [r["automatic"] for r in rows] == ["False", "False", "True", "False"]
+        assert [r["penalty"] for r in rows] == ["False"] * 4
         assert [r["seconds_since_start"] for r in rows] == ["60.0", "120.0", "180.0", "240.0"]
 
     def test_played_sets_show_their_faces_and_a_draw_shows_none(self) -> None:
@@ -593,9 +598,9 @@ class TestGameFiles:
         (row,) = _csv(_game_files([game])["game_moves.csv"])
         assert (row["subject_code"], row["subject_kind"]) == ("unknown", "unknown")
 
-    def test_no_full_id_appears_in_either_game_file(self) -> None:
-        files = _game_files([_game()])
-        for name in ("game_summary.csv", "game_moves.csv"):
+    def test_no_full_id_appears_in_any_game_file(self) -> None:
+        files = _game_files([_refused()])
+        for name in ("game_summary.csv", "game_moves.csv", "game_attempts.csv"):
             assert not _UUID.search(files[name]), name
 
     def test_a_game_room_shares_its_code_with_the_other_files(self) -> None:
@@ -620,3 +625,68 @@ class TestGameFiles:
             round_code(uuid.UUID(int=1)),
             round_code(uuid.UUID(int=2)),
         ]
+
+
+def _refused() -> GameRow:
+    """A game in which seat 1 proposed 林 with a lone 氵 and lost the turn for it."""
+    base = _game()
+    attempt = GameAttemptRow(
+        n=1,
+        seat=1,
+        turn=2,
+        code="activities/game-invalid-set",
+        set_index=1,
+        proposed=(("氵", "每"), ("木", "氵")),
+        created_at=_T0.replace(minute=2),
+    )
+    penalty = GameMoveRow(
+        n=2,
+        seat=1,
+        turn=2,
+        kind="draw",
+        automatic=False,
+        placed=0,
+        added=(),
+        removed=(),
+        created_at=_T0.replace(minute=2),
+        penalty=True,
+    )
+    return GameRow(
+        **{
+            name: getattr(base, name)
+            for name in GameRow.__dataclass_fields__
+            if name not in {"moves", "attempts", "deal_set", "deal"}
+        },
+        moves=(base.moves[0], penalty, *base.moves[2:]),
+        deal_set="rummy-c",
+        deal="c01",
+        attempts=(attempt,),
+    )
+
+
+class TestGamePhase2Files:
+    """AC-10 of docs/tasks/2026-12-20-chinese-rummy-phase2-rules-and-board."""
+
+    def test_the_summary_counts_penalties_apart_from_draws_and_names_the_deal(self) -> None:
+        (row,) = _csv(_game_files([_refused()])["game_summary.csv"])
+        assert (row["plays"], row["draws"], row["passes"]) == ("2", "0", "1")
+        assert (row["penalties"], row["rejected_attempts"]) == ("1", "1")
+        assert (row["deal_set"], row["deal"]) == ("rummy-c", "c01")
+
+    def test_the_penalty_draw_is_marked_in_the_move_log(self) -> None:
+        rows = _csv(_game_files([_refused()])["game_moves.csv"])
+        assert [(r["action"], r["penalty"]) for r in rows][1] == ("draw", "True")
+        assert (rows[1]["added_sets"], rows[1]["removed_sets"]) == ("", "")
+
+    def test_a_refused_play_is_listed_with_its_rule_and_the_proposed_table(self) -> None:
+        (row,) = _csv(_game_files([_refused()])["game_attempts.csv"])
+        assert (row["room_code"], row["round_code"]) == (room_code(_ROOM_1), round_code(_ACTIVATION))
+        assert (row["n"], row["turn"], row["seat"]) == ("1", "2", "1")
+        assert (row["subject_code"], row["subject_kind"]) == (subject_code(_USER_1), "user")
+        assert (row["code"], row["set_index"]) == ("activities/game-invalid-set", "1")
+        assert row["proposed_sets"] == "氵+每 / 木+氵"
+        assert row["seconds_since_start"] == "120.0"
+
+    def test_the_manifest_explains_the_new_columns(self) -> None:
+        manifest = json.loads(_game_files([])["manifest.json"])
+        assert any("game_attempts.csv" in note for note in manifest["notes"])

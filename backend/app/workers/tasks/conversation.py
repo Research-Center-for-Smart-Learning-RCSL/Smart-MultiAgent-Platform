@@ -387,6 +387,7 @@ async def research_data_export(
     from contexts.conversation.application import research_export_access, research_export_service
     from contexts.conversation.application.research_export_builder import (
         AlertRow,
+        GameAttemptRow,
         GameMoveRow,
         GameRow,
         MessageRow,
@@ -583,8 +584,23 @@ async def research_data_export(
                             added=m.added,
                             removed=m.removed,
                             created_at=m.created_at,
+                            penalty=m.penalty,
                         )
                         for m in g.moves
+                    ),
+                    deal_set=g.deal_set,
+                    deal=g.deal,
+                    attempts=tuple(
+                        GameAttemptRow(
+                            n=a.n,
+                            seat=a.seat,
+                            turn=a.turn,
+                            code=a.code,
+                            set_index=a.set_index,
+                            proposed=a.proposed,
+                            created_at=a.created_at,
+                        )
+                        for a in g.attempts
                     ),
                 )
                 for g in await ActivitiesFacade(session).list_games_for_research_export(

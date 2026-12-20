@@ -7,13 +7,14 @@ Data is received as typed dicts from the worker task, which queries through
 the proper facades. This module never imports from another context's
 infrastructure layer.
 
-Bundle layout (manifest ``schema_version`` 5,
+Bundle layout (manifest ``schema_version`` 6,
 docs/tasks/2026-11-08-research-data-integrity/spec.md section 5, plus
 ``alerts.csv`` from docs/tasks/2026-11-09-classroom-agent-collaboration, the
-round columns from docs/tasks/2026-11-10-crat-lab-trial-fixes and the game files from
-docs/tasks/2026-12-14-chinese-rummy-activity):
+round columns from docs/tasks/2026-11-10-crat-lab-trial-fixes, the game files from
+docs/tasks/2026-12-14-chinese-rummy-activity and the deal, penalty and refused-play
+columns from docs/tasks/2026-12-20-chinese-rummy-phase2-rules-and-board):
 ``submissions/<type_key>.csv`` per activity type, ``alerts.csv``, ``analyst_notices.csv``,
-``peer_reviews.csv``, ``game_summary.csv``, ``game_moves.csv``,
+``peer_reviews.csv``, ``game_summary.csv``, ``game_moves.csv``, ``game_attempts.csv``,
 ``observations.json``, ``transcripts.json`` and ``manifest.json``. People, groups, rooms and the
 workspace appear only as short codes, never as full ids.
 """
@@ -44,7 +45,7 @@ from shared_kernel.auth.clients import now
 from shared_kernel.storage import export_key, get_minio_client
 
 _EXPORT_PUT_TIMEOUT_SECONDS = 120
-SCHEMA_VERSION: Final = 5
+SCHEMA_VERSION: Final = 6
 # Excel reads a CSV as the system code page unless it starts with a BOM.
 _BOM: Final = "\ufeff"
 _LEADING_COLUMNS: Final = (
@@ -111,6 +112,12 @@ _MANIFEST_NOTES: Final = (
     "from the shared table (a component set joined by +, a word as its characters, sets "
     "separated by /); a draw carries none, and no tile that stayed in a rack appears in "
     "either file. duration_s and finished_at are empty while the game runs.",
+    "Since schema 6 a play that broke a rule of the game ends the turn with a penalty draw: "
+    "game_moves.csv marks it with penalty true, and game_summary.csv counts it under penalties, "
+    "not draws. game_attempts.csv lists every such refused play with the rule broken (code), "
+    "the set it was found in (set_index, from 0) and the whole table proposed (proposed_sets), "
+    "which holds only tiles already on the table or placed from the player's own rack. "
+    "deal_set and deal name the fixed deal a game was dealt from, empty for a random deal.",
     "peer_reviews.csv lists every reply a student agent wrote that was held for the teacher "
     "agent's review. draft is what the student agent wrote; revised_text is what was posted "
     "instead when status is modified. status reads expired for a review left pending past its "
@@ -157,6 +164,8 @@ _GAME_SUMMARY_COLUMNS: Final = (
     "plays",
     "draws",
     "passes",
+    "penalties",
+    "rejected_attempts",
     "automatic_turns",
     "tiles_placed",
     "dismantles_used",
@@ -167,6 +176,8 @@ _GAME_SUMMARY_COLUMNS: Final = (
     "min_set_size",
     "turn_seconds",
     "lexicon_version",
+    "deal_set",
+    "deal",
     "config_json",
 )
 _GAME_MOVE_COLUMNS: Final = (
@@ -179,11 +190,26 @@ _GAME_MOVE_COLUMNS: Final = (
     "seat",
     "action",
     "automatic",
+    "penalty",
     "tiles_placed",
     "sets_added",
     "sets_removed",
     "added_sets",
     "removed_sets",
+    "created_at",
+    "seconds_since_start",
+)
+_GAME_ATTEMPT_COLUMNS: Final = (
+    "room_code",
+    "round_code",
+    "n",
+    "turn",
+    "subject_code",
+    "subject_kind",
+    "seat",
+    "code",
+    "set_index",
+    "proposed_sets",
     "created_at",
     "seconds_since_start",
 )
@@ -293,6 +319,18 @@ class GameMoveRow:
     added: tuple[tuple[str, ...], ...]
     removed: tuple[tuple[str, ...], ...]
     created_at: datetime
+    penalty: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class GameAttemptRow:
+    n: int
+    seat: int
+    turn: int
+    code: str
+    set_index: int | None
+    proposed: tuple[tuple[str, ...], ...]
+    created_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,6 +348,9 @@ class GameRow:
     finished_at: datetime | None
     seats: tuple[tuple[uuid.UUID, bool], ...]
     moves: tuple[GameMoveRow, ...] = ()
+    deal_set: str | None = None
+    deal: str | None = None
+    attempts: tuple[GameAttemptRow, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -435,6 +476,7 @@ class ResearchExportBuilder:
             "peer_reviews.csv": self._build_peer_reviews_csv(review_rows, agent_key_map, rooms),
             "game_summary.csv": self._build_game_summary_csv(game_rows, rooms),
             "game_moves.csv": self._build_game_moves_csv(game_rows, rooms),
+            "game_attempts.csv": self._build_game_attempts_csv(game_rows, rooms),
             "observations.json": self._build_observations_json(observations, agent_key_map, rooms),
             "transcripts.json": self._build_transcripts_json(messages, agent_key_map, rooms),
             "manifest.json": self._build_manifest(
@@ -512,7 +554,7 @@ class ResearchExportBuilder:
         writer = csv.writer(buf)
         writer.writerow(_GAME_SUMMARY_COLUMNS)
         for game in sorted(rows, key=lambda g: (g.created_at, str(g.activation_id))):
-            kinds = [m.kind for m in game.moves]
+            kinds = [m.kind for m in game.moves if not m.penalty]
             writer.writerow(
                 [
                     rooms[game.chatroom_id],
@@ -525,6 +567,8 @@ class ResearchExportBuilder:
                     kinds.count("play"),
                     kinds.count("draw"),
                     kinds.count("pass"),
+                    sum(1 for m in game.moves if m.penalty),
+                    len(game.attempts),
                     sum(1 for m in game.moves if m.automatic),
                     sum(m.placed for m in game.moves),
                     game.dismantles_used,
@@ -535,6 +579,8 @@ class ResearchExportBuilder:
                     game.config.get("min_set_size"),
                     game.config.get("turn_seconds"),
                     _cell(game.lexicon_version),
+                    _cell(game.deal_set),
+                    _cell(game.deal),
                     _json(game.config),
                 ]
             )
@@ -555,11 +601,11 @@ class ResearchExportBuilder:
                         round_code(game.activation_id),
                         move.n,
                         move.turn,
-                        subject_code(seat[0]) if seat else "unknown",
-                        ("guest" if seat[1] else "user") if seat else "unknown",
+                        *_seat_cells(seat),
                         move.seat,
                         move.kind,
                         move.automatic,
+                        move.penalty,
                         move.placed,
                         len(move.added),
                         len(move.removed),
@@ -567,6 +613,32 @@ class ResearchExportBuilder:
                         _cell(_faces(move.removed, joiner)),
                         _iso(move.created_at),
                         _seconds_between(game.created_at, move.created_at),
+                    ]
+                )
+        return buf.getvalue()
+
+    def _build_game_attempts_csv(self, rows: list[GameRow], rooms: dict[uuid.UUID, str]) -> str:
+        buf = io.StringIO()
+        buf.write(_BOM)
+        writer = csv.writer(buf)
+        writer.writerow(_GAME_ATTEMPT_COLUMNS)
+        for game in sorted(rows, key=lambda g: (g.created_at, str(g.activation_id))):
+            joiner = "+" if game.config.get("unit") == "component" else ""
+            for attempt in game.attempts:
+                seat = game.seats[attempt.seat] if 0 <= attempt.seat < len(game.seats) else None
+                writer.writerow(
+                    [
+                        rooms[game.chatroom_id],
+                        round_code(game.activation_id),
+                        attempt.n,
+                        attempt.turn,
+                        *_seat_cells(seat),
+                        attempt.seat,
+                        _cell(attempt.code),
+                        attempt.set_index,
+                        _cell(_faces(attempt.proposed, joiner)),
+                        _iso(attempt.created_at),
+                        _seconds_between(game.created_at, attempt.created_at),
                     ]
                 )
         return buf.getvalue()
@@ -773,6 +845,12 @@ def _game_result(game: GameRow) -> str:
     return "won" if game.end_reason == "all_racks_empty" else "not_won"
 
 
+def _seat_cells(seat: tuple[uuid.UUID, bool] | None) -> tuple[str, str]:
+    if seat is None:
+        return ("unknown", "unknown")
+    return (subject_code(seat[0]), "guest" if seat[1] else "user")
+
+
 def _faces(sets: tuple[tuple[str, ...], ...], joiner: str) -> str:
     return " / ".join(joiner.join(s) for s in sets)
 
@@ -860,6 +938,7 @@ def _cell(value: Any) -> Any:
 __all__ = [
     "SCHEMA_VERSION",
     "AlertRow",
+    "GameAttemptRow",
     "GameMoveRow",
     "GameRow",
     "MessageRow",
