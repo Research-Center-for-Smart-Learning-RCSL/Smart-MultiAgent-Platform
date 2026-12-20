@@ -734,8 +734,8 @@ class TestAWholeRound:
             assert read.status_code == 200
             assert read.json()["status"] == "finished"
             summary = read.json()["summary"]
-            assert summary["turns"] == final.state.turn
-            assert summary["plays"] + summary["draws"] + summary["passes"] == turns
+            assert summary["turns"] == turns
+            assert summary["plays"] + summary["draws"] + summary["passes"] + summary["penalties"] == turns
             assert summary["tiles_left"] == sum(len(h) for h in final.state.hands)
 
 

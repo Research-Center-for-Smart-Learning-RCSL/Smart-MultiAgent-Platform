@@ -222,13 +222,15 @@ class GameService:
         if stored is None:
             raise GameNotFound(str(chatroom_id))
         changed = False
+        locked = False
         if stored.state.active and self._clock_has_run(stored.state, activation, now()):
             activation = await self._lock_activation(activation)
             stored = await self._repo.get_by_activation(activation.id, lock=True) or stored
+            locked = True
             before = stored.state.version
             stored = await self._resolve_clock(stored, activation)
             changed = stored.state.version != before
-        return GameRead(await self._full_view(stored, viewer_subject_id), changed)
+        return GameRead(await self._full_view(stored, viewer_subject_id, with_staging=not locked), changed)
 
     async def play(
         self,
@@ -403,10 +405,17 @@ class GameService:
     ) -> GameView:
         saved = await self._persist(stored, state, moves)
         await self._record_turns(activation, saved, moves)
-        return await self._full_view(saved, viewer)
+        return await self._full_view(saved, viewer, with_staging=False)
 
-    async def _full_view(self, stored: StoredGame, viewer: uuid.UUID | None) -> GameView:
-        """The participant view with what the board shows besides the state ([R30.56])."""
+    async def _full_view(
+        self, stored: StoredGame, viewer: uuid.UUID | None, *, with_staging: bool = True
+    ) -> GameView:
+        """The participant view with what the board shows besides the state ([R30.56]).
+
+        ``with_staging`` is off under the game's row lock: a turn just committed or a
+        clock just resolved has moved the version past any staging, and a Redis
+        round trip there would only hold the lock for nothing.
+        """
         try:
             lexicon: Lexicon | None = await self._lexicons.get(str(stored.config["lexicon"]))
         except LexiconUnavailable:
@@ -416,7 +425,7 @@ class GameService:
             lexicon = None
         recent = await self._repo.recent_moves(stored.id, limit=RECENT_MOVES)
         counts = None if stored.state.active else await self._repo.move_counts(stored.id)
-        staging = await self._staging.get(stored.id) if stored.state.active else None
+        staging = await self._staging.get(stored.id) if with_staging and stored.state.active else None
         return build_view(stored, viewer, lexicon=lexicon, recent=recent, counts=counts, staging=staging)
 
     async def _record_turns(

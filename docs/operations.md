@@ -668,7 +668,12 @@ solver nodes allowed per verdict. A candidate the solver cannot decide within th
 skipped, not kept. The command writes nothing and exits with status 1 when no candidate is kept.
 `python -m smap.lexicon deals verify --lexicon-dir <dir> --key <deal_set>` re-checks every deal
 against the current pack and exits with status 1 on any failure; run it after replacing a pack.
-The research team picks the deal each type names from the generated set. Like packs, deal sets
+The research team picks the deal each type names from the generated set.
+
+Installing a course never updates a type that already exists, so a deployment that installed the
+Chinese Rummy course before fixed deals keeps its old rules. Edit each existing game type's
+`game_config` to the shipped one through the type edit (which bumps the type's version and is
+refused while a round of it is live), and place the deal set files before the next round starts. Like packs, deal sets
 are shared by the whole deployment: any project owner can name any deal set in a game type and
 see its racks by playing it, so deal contents are not confidential between projects.
 

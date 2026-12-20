@@ -881,9 +881,10 @@ class ResearchExportGame:
     lexicon_version: str
     created_at: dt.datetime
     finished_at: dt.datetime | None
-    #: ``(subject id, is_guest)`` per seat. A guest's id is its session id, the same
-    #: one its messages carry, so one code joins the game to the transcript.
-    seats: tuple[tuple[uuid.UUID, bool], ...]
+    #: ``(subject id, is_guest)`` per seat, indexed by seat number; ``None`` for a seat
+    #: whose person was erased. A guest's id is its session id, the same one its
+    #: messages carry, so one code joins the game to the transcript.
+    seats: tuple[tuple[uuid.UUID, bool] | None, ...]
     moves: tuple[ResearchExportGameMove, ...]
     deal_set: str | None = None
     deal: str | None = None

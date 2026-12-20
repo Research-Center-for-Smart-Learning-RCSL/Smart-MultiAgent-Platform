@@ -113,11 +113,16 @@ _MANIFEST_NOTES: Final = (
     "separated by /); a draw carries none, and no tile that stayed in a rack appears in "
     "either file. duration_s and finished_at are empty while the game runs.",
     "Since schema 6 a play that broke a rule of the game ends the turn with a penalty draw: "
-    "game_moves.csv marks it with penalty true, and game_summary.csv counts it under penalties, "
-    "not draws. game_attempts.csv lists every such refused play with the rule broken (code), "
-    "the set it was found in (set_index, from 0) and the whole table proposed (proposed_sets), "
-    "which holds only tiles already on the table or placed from the player's own rack. "
-    "deal_set and deal name the fixed deal a game was dealt from, empty for a random deal.",
+    "game_moves.csv marks it with penalty true, with action draw, or pass when the pile was "
+    "already empty, and game_summary.csv counts it under penalties and under neither draws nor "
+    "passes. The submission files record the same turn as an ordinary draw, so count penalties "
+    "from game_moves.csv. game_attempts.csv lists every such refused play with the rule broken "
+    "(code), the set it was found in (set_index, from 0, empty when the rule concerns the whole "
+    "play, as for too many sets taken apart) and the whole table proposed (proposed_sets), which "
+    "holds only tiles already on the table or placed from the player's own rack. An attempt and "
+    "its penalty move share round_code and turn; n numbers attempts and moves separately. A seat "
+    "whose person was erased reads unknown. deal_set and deal name the fixed deal a game was "
+    "dealt from, empty for a random deal.",
     "peer_reviews.csv lists every reply a student agent wrote that was held for the teacher "
     "agent's review. draft is what the student agent wrote; revised_text is what was posted "
     "instead when status is modified. status reads expired for a review left pending past its "
@@ -346,7 +351,8 @@ class GameRow:
     lexicon_version: str
     created_at: datetime
     finished_at: datetime | None
-    seats: tuple[tuple[uuid.UUID, bool], ...]
+    #: Indexed by seat number; ``None`` for a seat whose person was erased.
+    seats: tuple[tuple[uuid.UUID, bool] | None, ...]
     moves: tuple[GameMoveRow, ...] = ()
     deal_set: str | None = None
     deal: str | None = None
@@ -563,7 +569,9 @@ class ResearchExportBuilder:
                     len(game.seats),
                     _game_result(game),
                     game.end_reason,
-                    game.turns,
+                    # Committed turns; GameRow.turns is the turn in progress, one more
+                    # than were played when the round ended by time or by the facilitator.
+                    len(game.moves),
                     kinds.count("play"),
                     kinds.count("draw"),
                     kinds.count("pass"),

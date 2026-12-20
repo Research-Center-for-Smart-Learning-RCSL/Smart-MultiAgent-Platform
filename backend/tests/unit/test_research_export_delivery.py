@@ -574,6 +574,74 @@ async def test_the_games_of_the_workspace_reach_the_builder(worker: dict[str, An
     assert worker["games_query"]["created_after"] is None
 
 
+async def test_penalties_deals_and_refused_plays_reach_the_builder(worker: dict[str, Any]) -> None:
+    """Schema 6 (AC-10): every new field survives the worker's mapping."""
+    from contexts.activities.domain.models import (
+        ResearchExportGame,
+        ResearchExportGameAttempt,
+        ResearchExportGameMove,
+    )
+
+    created = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    worker["games"] = [
+        ResearchExportGame(
+            chatroom_id=uuid.uuid4(),
+            activation_id=uuid.uuid4(),
+            activity_type_key="chinese-rummy",
+            status="active",
+            end_reason=None,
+            turns=2,
+            dismantles_used=0,
+            config={"unit": "component"},
+            lexicon_version="parts-3",
+            created_at=created,
+            finished_at=None,
+            seats=(None, (uuid.uuid4(), False)),
+            moves=(
+                ResearchExportGameMove(
+                    n=1,
+                    seat=1,
+                    turn=1,
+                    kind="draw",
+                    automatic=False,
+                    placed=0,
+                    added=(),
+                    removed=(),
+                    created_at=created,
+                    penalty=True,
+                ),
+            ),
+            deal_set="components",
+            deal="components-3p-0",
+            attempts=(
+                ResearchExportGameAttempt(
+                    n=1,
+                    seat=1,
+                    turn=1,
+                    code="activities/game-invalid-set",
+                    set_index=0,
+                    proposed=(("a", "b"),),
+                    created_at=created,
+                ),
+            ),
+        )
+    ]
+    assert await _run() == "ok"
+    (game,) = worker["build_kwargs"]["games"]
+    assert (game.deal_set, game.deal, game.seats[0]) == ("components", "components-3p-0", None)
+    (move,) = game.moves
+    assert move.penalty is True
+    (attempt,) = game.attempts
+    assert (attempt.n, attempt.seat, attempt.turn, attempt.code, attempt.set_index, attempt.proposed) == (
+        1,
+        1,
+        1,
+        "activities/game-invalid-set",
+        0,
+        (("a", "b"),),
+    )
+
+
 async def test_a_workspace_without_games_still_builds(worker: dict[str, Any]) -> None:
     assert await _run() == "ok"
     assert worker["build_kwargs"]["games"] == []

@@ -527,7 +527,8 @@ class TestGameFiles:
         assert (row["plays"], row["draws"], row["passes"]) == ("2", "1", "1")
         assert row["automatic_turns"] == "1"
         assert row["tiles_placed"] == "5"
-        assert row["turns"] == "5"
+        # The four committed turns, not GameRow.turns, the turn in progress.
+        assert row["turns"] == "4"
         assert row["dismantles_used"] == "1"
         assert row["result"] == "won"
         assert row["end_reason"] == "all_racks_empty"
@@ -686,6 +687,20 @@ class TestGamePhase2Files:
         assert (row["code"], row["set_index"]) == ("activities/game-invalid-set", "1")
         assert row["proposed_sets"] == "氵+每 / 木+氵"
         assert row["seconds_since_start"] == "120.0"
+
+    def test_an_erased_seat_reads_unknown_and_shifts_no_one(self) -> None:
+        base = _refused()
+        game = GameRow(
+            **{name: getattr(base, name) for name in GameRow.__dataclass_fields__ if name != "seats"},
+            seats=(None, *_SEATS[1:]),
+        )
+        files = _game_files([game])
+        (attempt,) = _csv(files["game_attempts.csv"])
+        assert (attempt["subject_code"], attempt["subject_kind"]) == (subject_code(_USER_1), "user")
+        moves = _csv(files["game_moves.csv"])
+        assert (moves[0]["subject_code"], moves[0]["subject_kind"]) == ("unknown", "unknown")
+        (summary,) = _csv(files["game_summary.csv"])
+        assert summary["roster_size"] == "3"
 
     def test_the_manifest_explains_the_new_columns(self) -> None:
         manifest = json.loads(_game_files([])["manifest.json"])

@@ -862,6 +862,26 @@ class TestStaging:
                 chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0, sets=[], loose=[]
             )
 
+    async def test_a_committed_turn_does_not_wait_on_the_staging_store(self, lexicon: PackLexicon) -> None:
+        world = await _started(lexicon, 3)
+        await self._stage(world, _mover(world))
+        reads: list[uuid.UUID] = []
+        real_get = world.staging.get
+
+        async def _counting(game_id: uuid.UUID) -> StoredStaging | None:
+            reads.append(game_id)
+            return await real_get(game_id)
+
+        with (
+            patch.object(world.staging, "get", new=_counting),
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=_T0),
+        ):
+            await world.service.draw(chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0)
+            assert reads == []
+            await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+        assert len(reads) == 1
+
     async def test_staging_of_an_earlier_version_is_not_shown(self, lexicon: PackLexicon) -> None:
         world = await _started(lexicon, 3)
         await self._stage(world, _mover(world))
@@ -908,7 +928,8 @@ class TestBoardExtras:
             assert game is not None
             view = await world.service._full_view(game, None)
         assert view.summary is not None
-        assert (view.summary.turns, view.summary.draws, view.summary.plays) == (2, 1, 0)
+        # Ended by the facilitator after one draw: one turn was played, not the one in progress.
+        assert (view.summary.turns, view.summary.draws, view.summary.plays) == (1, 1, 0)
         assert view.summary.tiles_left == sum(len(h) for h in game.state.hands)
 
     async def test_a_missing_pack_hides_forms_but_not_the_board(self, lexicon: PackLexicon) -> None:

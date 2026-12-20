@@ -166,7 +166,9 @@ def build_view(
     summary = None
     if counts is not None and not state.active:
         summary = SummaryView(
-            turns=state.turn,
+            # The committed turns. state.turn is the one in progress, which a game ended
+            # by time or by the facilitator never finished.
+            turns=counts.plays + counts.draws + counts.passes + counts.penalties,
             plays=counts.plays,
             draws=counts.draws,
             passes=counts.passes,

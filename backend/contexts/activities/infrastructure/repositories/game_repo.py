@@ -403,9 +403,9 @@ class GameRepository:
                 sa.select(_MOVES).where(_MOVES.c.game_id.in_(game_ids)).order_by(_MOVES.c.game_id, _MOVES.c.n)
             )
         ).all()
-        seats: dict[uuid.UUID, list[tuple[uuid.UUID, bool]]] = {}
+        seated: dict[uuid.UUID, dict[int, tuple[uuid.UUID, bool]]] = {}
         for row in seat_rows:
-            seats.setdefault(row.game_id, []).append((row.subject_user_id, row.subject_kind == "guest"))
+            seated.setdefault(row.game_id, {})[row.seat] = (row.subject_user_id, row.subject_kind == "guest")
         faces = {g.id: [str(v) for v in g.tiles] for g in games}
         moves: dict[uuid.UUID, list[ResearchExportGameMove]] = {}
         for m in move_rows:
@@ -445,6 +445,19 @@ class GameRepository:
                     created_at=a.created_at,
                 )
             )
+
+        def seats_of(game_id: uuid.UUID) -> tuple[tuple[uuid.UUID, bool] | None, ...]:
+            # Indexed by seat number: a hand erased with its person leaves a gap that
+            # reads as unknown, instead of shifting every later seat onto the wrong person.
+            known = seated.get(game_id, {})
+            numbers = [
+                *known,
+                *(m.seat for m in moves.get(game_id, ())),
+                *(a.seat for a in attempts.get(game_id, ())),
+            ]
+            count = max((n for n in numbers if n >= 0), default=-1) + 1
+            return tuple(known.get(n) for n in range(count))
+
         return [
             ResearchExportGame(
                 chatroom_id=g.chatroom_id,
@@ -458,7 +471,7 @@ class GameRepository:
                 lexicon_version=g.lexicon_version,
                 created_at=g.created_at,
                 finished_at=g.finished_at,
-                seats=tuple(seats.get(g.id, ())),
+                seats=seats_of(g.id),
                 moves=tuple(moves.get(g.id, ())),
                 deal_set=g.deal_set,
                 deal=g.deal,

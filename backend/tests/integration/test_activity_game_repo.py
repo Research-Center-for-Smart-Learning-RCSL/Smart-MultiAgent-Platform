@@ -553,6 +553,28 @@ class TestResearchExport:
         assert game.moves[0].removed == ()
         assert (game.moves[1].added, game.moves[1].removed) == ((), ())
 
+    async def test_an_erased_seat_leaves_a_gap_instead_of_shifting_the_rest(
+        self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
+    ) -> None:
+        await self._seed(sessionmaker, table)
+        async with sessionmaker() as session:
+            game_id = (
+                await session.execute(
+                    sa.select(at.activity_games.c.id).where(
+                        at.activity_games.c.activation_id == table.activation_id
+                    )
+                )
+            ).scalar_one()
+            await session.execute(
+                at.activity_game_hands.delete().where(
+                    sa.and_(at.activity_game_hands.c.game_id == game_id, at.activity_game_hands.c.seat == 0)
+                )
+            )
+            await session.commit()
+        async with sessionmaker() as session:
+            (game,) = await GameRepository(session).list_for_research_export(chatroom_ids=[table.room])
+        assert game.seats == (None, *((uid, False) for uid in table.users[1:]))
+
     async def test_the_type_key_names_the_game(
         self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
     ) -> None:
