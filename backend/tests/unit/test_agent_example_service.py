@@ -37,6 +37,7 @@ _DESIGN_PACK = "creative-thinking-design"
 _ALL_PACKS = {
     "character-building-design",
     "character-building-room",
+    "chinese-rummy-room",
     "crat-word-puzzle-design",
     "crat-word-puzzle-room",
     "object-reinterpretation-design",
