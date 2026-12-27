@@ -528,9 +528,11 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   in the activity tab: the board recorded a finished game only while showing it, and it closes when
   the activation ends, which is before it reads the finished state whenever the round is ended
   mid-game. The chatroom host now re-reads the ended round's game once and keeps its summary unless
-  another round has started. The run also confirmed the D-10 prompt corrections: no comment on
-  individual plays mid-game, a single review that said plainly no set was taken apart, and no
-  "completed" wording.
+  another round has started. A live check of that fix then showed a second cause: anyone other than
+  the room creator had the activity tab only while a round ran, so a student never had a place to
+  read the kept result. The tab now also stays while a finished game is kept. The run also confirmed
+  the D-10 prompt corrections: no comment on individual plays mid-game, a single review that said
+  plainly no set was taken apart, and no "completed" wording.
 
 ## 16. Follow-ups
 
