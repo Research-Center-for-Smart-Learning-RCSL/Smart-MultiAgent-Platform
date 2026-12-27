@@ -849,17 +849,17 @@ class TestNothingPrivateLeaves:
             ("export submissions", repr(exported_submissions)),
         ]
 
-        # Each viewer's own rack may appear in that viewer's response, so a value is only
-        # checkable against a transcript it could not legitimately appear in.
-        for guest_id in room.guests:
-            viewer_seat = next(i for i, p in enumerate(final.seats) if p.subject_id == guest_id)
-            body = (await _call(sessionmaker, room.guest(guest_id), "GET", room.url)).text
-            foreign = set().union(*(v for i, v in enumerate(private_by_seat) if i != viewer_seat))
-            foreign |= {state.tiles[t] for t in state.pile}
-            foreign -= private_by_seat[viewer_seat] | public_values
-            assert foreign, "the scan would be vacuous: every private value is also visible to this viewer"
-            assert not [v for v in foreign if v in body], (
-                f"seat {viewer_seat} was shown another rack or the pile"
+        # Hands are open to the room ([R30.52]): every reader is shown every seat's tiles,
+        # and nobody is shown the pile.
+        rack_values = set().union(*private_by_seat)
+        pile_only = {state.tiles[t] for t in state.pile} - rack_values - public_values
+        assert pile_only, "the scan would be vacuous: every pile value is also on a rack or the table"
+        expected_hands = [sorted(state.tiles[t] for t in hand) for hand in state.hands]
+        for principal in [room.owner, *[room.guest(g) for g in room.guests]]:
+            body = (await _call(sessionmaker, principal, "GET", room.url)).json()
+            assert [sorted(t["value"] for t in seat["tiles"]) for seat in body["seats"]] == expected_hands
+            assert not [v for v in pile_only if v in json.dumps(body, ensure_ascii=False)], (
+                "a participant read showed the pile"
             )
 
         non_viewer = [
@@ -871,10 +871,6 @@ class TestNothingPrivateLeaves:
         for name, text in non_viewer:
             leaked = [v for v in everyone_private - public_values if v in text]
             assert not leaked, f"{name} carries private tile values {leaked}"
-
-        # The creator holds no rack, so nothing private may be in their view at all.
-        creator_body = transcripts[0][1]
-        assert not [v for v in everyone_private - public_values if v in creator_body]
 
         draw_rows = [json.loads(r) for r in move_rows if json.loads(r)["kind"] == "draw"]
         assert draw_rows

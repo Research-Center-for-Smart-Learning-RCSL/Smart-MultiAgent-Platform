@@ -534,9 +534,14 @@ def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[st
         lines.append(f"The game has finished ({reason}) after {game.turn} turns.")
     racks = ", ".join(f"{subject_code(subject)} holds {count}" for subject, count in game.racks)
     lines.append(
-        f"Tiles in hand (the tiles themselves are private to each player): {racks}. "
+        f"Tiles in hand (players see each other's tiles on the board; you are not shown them): {racks}. "
         f"Tiles left to draw: {game.pile_count}."
     )
+    if game.to_move is not None and game.turns_without_play > 0:
+        stall = f"The last {game.turns_without_play} turns in a row placed nothing"
+        if game.clock_outs_in_a_row > 0:
+            stall += f"; the last {game.clock_outs_in_a_row} of them ran out of time"
+        lines.append(stall + ".")
     limits = []
     if game.max_dismantles_per_turn is not None:
         limits.append(f"at most {game.max_dismantles_per_turn} in one turn")

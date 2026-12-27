@@ -7898,7 +7898,7 @@
         "type": "object"
       },
       "GameStateOut": {
-        "description": "The game as one caller may see it.\n\n``my_rack`` is the caller's own tiles and is null for a caller with no seat.\nEvery other rack, and the pile, is a count.",
+        "description": "The game as one caller may see it.\n\n``my_rack`` is the caller's own tiles and is null for a caller with no seat.\nEvery seat's tiles are in ``seats`` as well, since hands are open to the room;\nthe pile is a count.",
         "properties": {
           "activation_id": {
             "format": "uuid",
@@ -13187,13 +13187,21 @@
             "format": "uuid",
             "title": "Subject Id",
             "type": "string"
+          },
+          "tiles": {
+            "items": {
+              "$ref": "#/components/schemas/TileOut"
+            },
+            "title": "Tiles",
+            "type": "array"
           }
         },
         "required": [
           "seat",
           "subject_id",
           "is_guest",
-          "rack_count"
+          "rack_count",
+          "tiles"
         ],
         "title": "SeatOut",
         "type": "object"

@@ -683,6 +683,10 @@ class TestShippedGameCourse:
             assert config["deal_set"] == config["lexicon"]
             assert str(config["deal"]).startswith(f"{config['deal_set']}-3p-")
 
+    def test_a_round_has_a_twenty_minute_default_limit(self) -> None:
+        """The first classroom trial ran with no round limit and dragged on until it was ended by hand."""
+        assert [t.default_time_limit_minutes for t in load_course("chinese-rummy").activity_types] == [20, 20]
+
 
 class TestLoaderAndGameTypes:
     def _load_broken(self, tmp_path: Path, mutate: Any) -> str:

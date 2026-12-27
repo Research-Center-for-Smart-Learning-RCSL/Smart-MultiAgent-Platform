@@ -211,7 +211,10 @@ class GameService:
         if activation is None:
             return None
         stored = await self._repo.get_by_activation(activation.id)
-        return build_view(stored, None) if stored is not None else None
+        if stored is None:
+            return None
+        recent = await self._repo.recent_moves(stored.id, limit=RECENT_MOVES)
+        return build_view(stored, None, recent=recent)
 
     async def read(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameRead:
         """The game as ``viewer_subject_id`` may see it, resolving any time that has passed."""
@@ -426,7 +429,9 @@ class GameService:
         recent = await self._repo.recent_moves(stored.id, limit=RECENT_MOVES)
         counts = None if stored.state.active else await self._repo.move_counts(stored.id)
         staging = await self._staging.get(stored.id) if with_staging and stored.state.active else None
-        return build_view(stored, viewer, lexicon=lexicon, recent=recent, counts=counts, staging=staging)
+        return build_view(
+            stored, viewer, lexicon=lexicon, recent=recent, counts=counts, staging=staging, show_hands=True
+        )
 
     async def _record_turns(
         self, activation: ActivityActivation, stored: StoredGame, moves: Sequence[Move]

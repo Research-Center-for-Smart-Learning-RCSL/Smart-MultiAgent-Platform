@@ -1,9 +1,10 @@
 """What a participant may see of a game ([R30.52]).
 
-The one place that decides which tiles leave the server. A rack is returned only to
-its owner and only as ``my_rack``; every other seat is a count. The pile is a count,
-and the face of a tile appears for the table, which is public by the rules of the
-game, and for the viewer's own rack. Anything that needs another view (the research
+The one place that decides which tiles leave the server. Hands are open to the
+room: a participant's read carries every seat's tiles, since the game is
+cooperative and players were typing their racks into the chat anyway. Agents are
+the exception, and their view (``show_hands=False``, the default) carries counts
+only. The pile is always a count. Anything that needs another view (the research
 export, the agent state block) is built from these types or from the move log, never
 from a stored hand, so a leak has one place to be looked for.
 
@@ -37,6 +38,8 @@ class SeatView:
     subject_id: uuid.UUID
     is_guest: bool
     rack_count: int
+    #: The seat's tiles; None in a view built for an agent.
+    tiles: tuple[TileView, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,11 +135,12 @@ def build_view(
     recent: Sequence[StoredMove] = (),
     counts: MoveCounts | None = None,
     staging: StoredStaging | None = None,
+    show_hands: bool = False,
 ) -> GameView:
     """The view of ``viewer_subject_id``; the keyword parts are filled only when given.
 
-    The agent block's reader passes none of them, which is how a staged arrangement
-    never reaches an agent.
+    The agent block's reader passes none of them, which is how neither a staged
+    arrangement nor another seat's tiles ever reach an agent.
     """
     state = stored.state
 
@@ -198,7 +202,14 @@ def build_view(
         dismantles_used=state.dismantles_used,
         table=tuple(tuple(TileView(t, state.tiles[t]) for t in tiles) for tiles in state.table),
         seats=tuple(
-            SeatView(i, p.subject_id, p.is_guest, len(state.hands[i])) for i, p in enumerate(stored.seats)
+            SeatView(
+                i,
+                p.subject_id,
+                p.is_guest,
+                len(state.hands[i]),
+                tuple(face(t) for t in state.hands[i]) if show_hands else None,
+            )
+            for i, p in enumerate(stored.seats)
         ),
         my_seat=my_seat,
         my_rack=(

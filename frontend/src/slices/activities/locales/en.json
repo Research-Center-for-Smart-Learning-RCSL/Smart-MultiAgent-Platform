@@ -277,13 +277,9 @@
       "timeUp": "Time is up",
       "pile": "Pile: {count}",
       "pileEmpty": "The pile is empty",
-      "dismantlesLimited": "Sets taken apart: {used} of {max}",
-      "dismantlesUnlimited": "Sets taken apart: {used}",
       "ruleMinSet": "A set needs at least {n} tiles",
-      "ruleTurnSeconds": "Each turn lasts {seconds} seconds",
-      "ruleDismantleLimit": "At most {max} sets may be taken apart",
-      "unitComponent": "Tiles are character parts",
-      "unitCharacter": "Tiles are characters",
+      "ruleTurnSeconds": "{seconds} seconds a turn",
+      "ruleDismantleLimit": "at most {max} sets taken apart in the game ({used} so far)",
       "players": "Players",
       "seatCount": "{name}: {count} left",
       "playerFallback": "Player {n}",
@@ -340,10 +336,9 @@
       "moveLeft": "Move {face} left",
       "moveRight": "Move {face} right",
       "takenApartThisTurn": "Sets taken apart this turn: {used} of {max}",
-      "penaltyWarning": "A play that breaks a rule ends your turn, and you draw a tile instead if any are left.",
       "othersStaging": "{name} is arranging (not played yet)",
       "othersLoose": "Taken from the table:",
-      "ruleDismantlePerTurn": "At most {max} sets may be taken apart in one turn",
+      "ruleDismantlePerTurn": "at most {max} sets taken apart per turn",
       "refused": {
         "invalidSet": "A set in your play was not a valid word.",
         "setTooSmall": "A set in your play had too few tiles.",
@@ -374,17 +369,12 @@
         "dismantlesUsed": "Sets taken apart",
         "tilesLeft": "Tiles left in hands"
       },
-      "help": {
-        "title": "How to play",
-        "goal": "Work together to play every tile from every hand onto the shared table.",
-        "setComponent": "A set is character parts that together make a real character.",
-        "setWord": "A set is characters that read as a real word, in order.",
-        "turn": "On your turn, place at least one of your tiles on the table, or draw a tile.",
-        "rearrange": "You may take sets on the table apart and rebuild them, but every tile on the table must stay on the table.",
-        "penalty": "If your play breaks a rule, your turn ends and you draw a tile instead, if any are left."
-      },
       "refusedDrew": "Your turn ended and you drew a tile.",
-      "refusedPassed": "Your turn ended; the pile was empty, so you drew nothing."
+      "refusedPassed": "Your turn ended; the pile was empty, so you drew nothing.",
+      "rulesTurnComponent": "Your turn: put tiles on the table to make characters (sets may be taken apart and regrouped), or draw one.",
+      "rulesTurnWord": "Your turn: put tiles on the table to make words (sets may be taken apart and regrouped), or draw one.",
+      "rulePenalty": "a broken rule is sent back and costs a drawn tile",
+      "roundLabel": "This round:"
     }
   }
 }

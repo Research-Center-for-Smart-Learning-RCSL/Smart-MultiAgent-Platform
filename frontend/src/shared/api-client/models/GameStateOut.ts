@@ -12,7 +12,8 @@ import type { TileOut } from './TileOut';
  * The game as one caller may see it.
  *
  * ``my_rack`` is the caller's own tiles and is null for a caller with no seat.
- * Every other rack, and the pile, is a count.
+ * Every seat's tiles are in ``seats`` as well, since hands are open to the room;
+ * the pile is a count.
  */
 export type GameStateOut = {
     activation_id: string;

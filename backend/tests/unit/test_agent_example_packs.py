@@ -79,6 +79,7 @@ class TestShippedPackContent:
         assert available_packs() == (
             "character-building-design",
             "character-building-room",
+            "chinese-rummy-room",
             "crat-word-puzzle-design",
             "crat-word-puzzle-room",
             "creative-thinking-design",
@@ -179,11 +180,18 @@ class TestShippedDelegatedActivityControl:
             "ta-crat-teacher",
             "ta-charbuilding-teacher",
             "ta-objreinterpret-teacher",
+            "ta-rummy-teacher",
         }
 
     @pytest.mark.parametrize(
         "agent_key",
-        ["ta-guidance-teacher", "ta-crat-teacher", "ta-charbuilding-teacher", "ta-objreinterpret-teacher"],
+        [
+            "ta-guidance-teacher",
+            "ta-crat-teacher",
+            "ta-charbuilding-teacher",
+            "ta-objreinterpret-teacher",
+            "ta-rummy-teacher",
+        ],
     )
     def test_the_teacher_agent_refuses_to_be_told_to_start_a_round(self, agent_key: str) -> None:
         """The load-bearing line. R-2 records that no test can establish an agent
@@ -214,6 +222,8 @@ class TestShippedDelegatedActivityControl:
             "aa-charbuilding-analyst",
             "sa-objreinterpret-peer",
             "aa-objreinterpret-analyst",
+            "sa-rummy-peer",
+            "aa-rummy-analyst",
         ],
     )
     def test_the_ungranted_agents_do_not_claim_the_ability(self, agent_key: str) -> None:

@@ -6,8 +6,8 @@
 // rules of what may go where live in `gameStaging` and on the server; this file only
 // renders the state `useGameState` hands it.
 //
-// The viewer sees their own tiles and a COUNT for everyone else's, which is all the
-// server sends, so there is nothing to hide here and nothing to leak.
+// Hands are open to the room ([R30.52]): the server sends every seat's tiles, and
+// the player strip shows them. The pile is a count and nothing here can reveal it.
 
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -15,7 +15,8 @@ import { XMarkIcon } from '@heroicons/vue/24/outline'
 import { SButton, SLoadingSpinner } from '@shared/ui'
 import { setKey } from '../composables/gameStaging'
 import { useGameState } from '../composables/useGameState'
-import GameHelp from './GameHelp.vue'
+import { useActivitiesStore } from '../stores/activities'
+import ActivityCountdown from './ActivityCountdown.vue'
 import GameMoveLog from './GameMoveLog.vue'
 import GameSetRow, { type SetTile } from './GameSetRow.vue'
 import GameSummary from './GameSummary.vue'
@@ -30,8 +31,11 @@ const props = withDefaults(
     participantNames?: Record<string, string>
     /** Draw the title and close control. Off inside a drawer, which brings its own. */
     showHeader?: boolean
+    /** The latest message of the agent leading this round, pinned so players need not
+     *  switch to the chat. The host reads the messages; this slice reads none. */
+    teacherTip?: { name: string; text: string } | null
   }>(),
-  { participantNames: () => ({}), showHeader: true },
+  { participantNames: () => ({}), showHeader: true, teacherTip: null },
 )
 
 defineEmits<{ close: [] }>()
@@ -44,6 +48,33 @@ const game = useGameState({
 })
 
 const state = game.state
+const store = useActivitiesStore()
+
+/** The round's deadline, from the activation this board belongs to. */
+const roundDeadline = computed(() => {
+  const activation = store.getActivation(props.chatroomId)
+  if (!activation || activation.id !== props.activationId) return null
+  return activation.deadlineAt ?? null
+})
+
+const rulesTurnLine = computed(() =>
+  state.value?.rules.unit === 'character' ? t('activities.game.rulesTurnWord') : t('activities.game.rulesTurnComponent'),
+)
+
+const rulesLimitsLine = computed(() => {
+  const rules = state.value?.rules
+  if (!rules) return ''
+  const parts = [t('activities.game.ruleMinSet', { n: rules.min_set_size })]
+  if (rules.max_dismantles_per_turn != null) {
+    parts.push(t('activities.game.ruleDismantlePerTurn', { max: rules.max_dismantles_per_turn }))
+  }
+  if (rules.max_dismantles != null) {
+    parts.push(t('activities.game.ruleDismantleLimit', { max: rules.max_dismantles, used: state.value?.dismantles_used ?? 0 }))
+  }
+  parts.push(t('activities.game.rulePenalty'), t('activities.game.ruleTurnSeconds', { seconds: rules.turn_seconds }))
+  return parts.join(' · ')
+})
+
 const selected = computed(() => new Set(game.staging.value?.selected ?? []))
 const nothingSelected = computed(() => selected.value.size === 0)
 
@@ -69,15 +100,6 @@ const clockLine = computed(() => {
   const left = game.secondsLeft.value
   if (left === null) return null
   return left === 0 ? t('activities.game.timeUp') : t('activities.game.secondsLeft', { seconds: left })
-})
-
-const dismantleLine = computed(() => {
-  const current = state.value
-  if (!current) return ''
-  const max = current.rules.max_dismantles
-  return max == null
-    ? t('activities.game.dismantlesUnlimited', { used: current.dismantles_used })
-    : t('activities.game.dismantlesLimited', { used: current.dismantles_used, max })
 })
 
 const hintLine = computed(() => {
@@ -232,6 +254,20 @@ function tileLabel(id: number): string {
           {{ clockLine }}
         </p>
         <p
+          class="game-board__pile"
+          data-testid="game-pile"
+        >
+          {{ state.pile_count > 0 ? t('activities.game.pile', { count: state.pile_count }) : t('activities.game.pileEmpty') }}
+        </p>
+        <span
+          v-if="roundDeadline && state.status === 'active'"
+          class="game-board__round"
+          data-testid="game-round-clock"
+        >
+          <span class="game-board__round-label">{{ t('activities.game.roundLabel') }}</span>
+          <ActivityCountdown :deadline-at="roundDeadline" />
+        </span>
+        <p
           v-if="finishedLine"
           class="game-board__finished"
           role="status"
@@ -240,15 +276,57 @@ function tileLabel(id: number): string {
           {{ finishedLine }}
         </p>
       </div>
-      <p class="game-board__facts">
-        {{ state.pile_count > 0 ? t('activities.game.pile', { count: state.pile_count }) : t('activities.game.pileEmpty') }}
-        <span aria-hidden="true">&middot;</span>
-        {{ dismantleLine }}
-        <span aria-hidden="true">&middot;</span>
-        {{ t('activities.game.ruleMinSet', { n: state.rules.min_set_size }) }}
-        <span aria-hidden="true">&middot;</span>
-        {{ state.rules.unit === 'component' ? t('activities.game.unitComponent') : t('activities.game.unitCharacter') }}
+      <!-- Agent-written text: interpolated, never v-html. -->
+      <p
+        v-if="teacherTip && state.status === 'active'"
+        class="game-board__tip"
+        data-testid="game-teacher-tip"
+      >
+        <span class="game-board__tip-name">{{ teacherTip.name }}</span>
+        <span class="game-board__tip-text">{{ teacherTip.text }}</span>
       </p>
+
+      <!-- The rules, always in view and short ([R30.56]). -->
+      <div
+        class="game-board__rules"
+        data-testid="game-rules"
+      >
+        <p>{{ rulesTurnLine }}</p>
+        <p>{{ rulesLimitsLine }}</p>
+      </div>
+
+      <!-- Every player's hand, open to the room ([R30.52]). The viewer's own tiles
+           are the rack below, so their chip shows the count only. -->
+      <section class="game-board__zone">
+        <h3 class="game-board__zone-title">
+          {{ t('activities.game.players') }}
+        </h3>
+        <ul class="game-board__seats">
+          <li
+            v-for="seat in state.seats"
+            :key="seat.seat"
+            class="game-board__seat"
+            :class="{ 'game-board__seat--turn': state.status === 'active' && seat.seat === state.seat }"
+            :aria-current="state.status === 'active' && seat.seat === state.seat ? 'true' : undefined"
+            data-testid="game-seat"
+          >
+            <span class="game-board__seat-name">
+              {{ t('activities.game.seatCount', { name: seatName(seat.seat, seat.subject_id), count: seat.rack_count }) }}
+            </span>
+            <span
+              v-if="seat.seat !== state.my_seat && seat.tiles.length > 0"
+              class="game-board__seat-tiles"
+              data-testid="game-seat-tiles"
+            >
+              <span
+                v-for="tile in seat.tiles"
+                :key="tile.id"
+                class="game-board__mini-tile"
+              >{{ tile.value }}</span>
+            </span>
+          </li>
+        </ul>
+      </section>
       <p
         v-if="!game.seated.value"
         class="game-board__watching"
@@ -261,7 +339,6 @@ function tileLabel(id: number): string {
         v-if="state.summary"
         :summary="state.summary"
       />
-      <GameHelp :rules="state.rules" />
 
       <p
         v-if="refusedLine"
@@ -478,31 +555,6 @@ function tileLabel(id: number): string {
       >
         {{ takenApartLine }}
       </p>
-      <p
-        v-if="game.myTurn.value"
-        class="game-board__penalty-warning"
-        data-testid="game-penalty-warning"
-      >
-        {{ t('activities.game.penaltyWarning') }}
-      </p>
-
-      <!-- Who holds how many tiles: counts only. -->
-      <section class="game-board__zone">
-        <h3 class="game-board__zone-title">
-          {{ t('activities.game.players') }}
-        </h3>
-        <ul class="game-board__seats">
-          <li
-            v-for="seat in state.seats"
-            :key="seat.seat"
-            class="game-board__seat"
-            :class="{ 'game-board__seat--turn': state.status === 'active' && seat.seat === state.seat }"
-            :aria-current="state.status === 'active' && seat.seat === state.seat ? 'true' : undefined"
-          >
-            {{ t('activities.game.seatCount', { name: seatName(seat.seat, seat.subject_id), count: seat.rack_count }) }}
-          </li>
-        </ul>
-      </section>
 
       <GameMoveLog
         :moves="state.recent_moves"
@@ -586,7 +638,7 @@ function tileLabel(id: number): string {
   border-radius: var(--radius-md);
   flex-basis: 100%;
 }
-.game-board__facts,
+.game-board__pile,
 .game-board__watching,
 .game-board__hint,
 .game-board__empty {
@@ -594,10 +646,60 @@ function tileLabel(id: number): string {
   font-size: var(--font-size-sm);
   color: var(--color-muted);
 }
-.game-board__penalty-warning {
-  margin: 0;
+.game-board__round {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
   font-size: var(--font-size-sm);
-  color: var(--color-warning-on);
+}
+.game-board__round-label {
+  color: var(--color-muted);
+}
+.game-board__tip {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-info-tint);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+}
+.game-board__tip-name {
+  font-weight: var(--weight-semibold);
+  color: var(--color-info-on);
+}
+.game-board__tip-text {
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.game-board__rules {
+  font-size: var(--font-size-sm);
+  color: var(--color-fg);
+}
+.game-board__rules p {
+  margin: 0;
+}
+.game-board__seat-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.game-board__mini-tile {
+  min-width: 1.75rem;
+  height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  font-size: var(--font-size-md);
 }
 .game-board__zone--staged {
   padding: var(--space-2);
@@ -656,6 +758,9 @@ function tileLabel(id: number): string {
   gap: var(--space-2);
 }
 .game-board__seat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   font-size: var(--font-size-sm);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);

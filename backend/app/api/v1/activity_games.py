@@ -108,6 +108,8 @@ class SeatOut(BaseModel):
     subject_id: uuid.UUID
     is_guest: bool
     rack_count: int
+    #: Hands are open to the room ([R30.52]): every seat's tiles, for every reader.
+    tiles: list[TileOut]
 
 
 class GameRulesOut(BaseModel):
@@ -165,7 +167,8 @@ class GameStateOut(BaseModel):
     """The game as one caller may see it.
 
     ``my_rack`` is the caller's own tiles and is null for a caller with no seat.
-    Every other rack, and the pile, is a count.
+    Every seat's tiles are in ``seats`` as well, since hands are open to the room;
+    the pile is a count.
     """
 
     game_id: uuid.UUID
@@ -265,7 +268,13 @@ def _state_out(view: GameView) -> GameStateOut:
         dismantles_used=view.dismantles_used,
         table=[_tiles(tiles) for tiles in view.table],
         seats=[
-            SeatOut(seat=s.seat, subject_id=s.subject_id, is_guest=s.is_guest, rack_count=s.rack_count)
+            SeatOut(
+                seat=s.seat,
+                subject_id=s.subject_id,
+                is_guest=s.is_guest,
+                rack_count=s.rack_count,
+                tiles=_tiles(s.tiles) if s.tiles is not None else [],
+            )
             for s in view.seats
         ],
         my_seat=view.my_seat,

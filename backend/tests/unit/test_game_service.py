@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -365,7 +365,7 @@ class TestStart:
 
 
 class TestView:
-    async def test_a_player_sees_only_their_own_rack(self, lexicon: PackLexicon) -> None:
+    async def test_a_player_sees_their_own_rack_as_my_rack(self, lexicon: PackLexicon) -> None:
         world = await _started(lexicon, 3)
         game = world.repo.game
         assert game is not None
@@ -383,16 +383,59 @@ class TestView:
         assert view.my_seat is None
         assert view.my_rack is None
 
-    async def test_no_tile_outside_the_table_and_own_rack_is_exposed(self, lexicon: PackLexicon) -> None:
+    @pytest.mark.parametrize("viewer", ["player", "non-player"])
+    async def test_every_hand_is_open_to_the_room_and_the_pile_to_no_one(
+        self, lexicon: PackLexicon, viewer: str
+    ) -> None:
+        world = await _started(lexicon, 3)
+        game = world.repo.game
+        assert game is not None
+        reader = game.seats[0].subject_id if viewer == "player" else uuid.uuid4()
+        with patch.object(gs, "now", return_value=_T0):
+            view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=reader)
+        assert [[t.id for t in s.tiles or ()] for s in view.seats] == [list(h) for h in game.state.hands]
+        assert all(s.tiles is not None and len(s.tiles) == s.rack_count for s in view.seats)
+        shown = (
+            {t.id for s in view.table for t in s}
+            | {t.id for t in view.my_rack or ()}
+            | {t.id for s in view.seats for t in s.tiles or ()}
+        )
+        assert not shown & set(game.state.pile)
+
+    async def test_an_agent_is_shown_counts_and_never_a_tile_of_a_hand(self, lexicon: PackLexicon) -> None:
         world = await _started(lexicon, 3)
         game = world.repo.game
         assert game is not None
         with patch.object(gs, "now", return_value=_T0):
-            view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=game.seats[0].subject_id)
-        shown = {t.id for s in view.table for t in s} | {t.id for t in view.my_rack or ()}
-        others = {t for hand in game.state.hands[1:] for t in hand} | set(game.state.pile)
-        assert not shown & others
-        assert "pile" not in repr(view).lower().replace("pile_count", "")
+            peeked = await world.service.peek(chatroom_id=_CHATROOM)
+        assert peeked is not None
+        assert [s.tiles for s in peeked.seats] == [None, None, None]
+        assert peeked.my_rack is None
+        assert [s.rack_count for s in peeked.seats] == [5, 5, 5]
+
+    async def test_an_agent_is_told_how_long_the_table_has_gone_without_a_play(
+        self, lexicon: PackLexicon
+    ) -> None:
+        """The teacher agent steps in on a stall; it can only see one in its state block."""
+        from contexts.activities.interfaces.facade import ActivitiesFacade
+
+        world = await _started(lexicon, 3)
+        facade = ActivitiesFacade(MagicMock())
+        facade._games_service = world.service
+        two_clocks_later = _T0 + dt.timedelta(seconds=125)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=two_clocks_later):
+            await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+            mover = _mover(world)
+            stalled = await facade._room_game_state(_CHATROOM)
+            assert stalled is not None
+            assert (stalled.turns_without_play, stalled.clock_outs_in_a_row) == (2, 2)
+
+            game = world.repo.game
+            assert game is not None
+            await world.service.draw(chatroom_id=_CHATROOM, subject_id=mover, base_version=game.state.version)
+            drawn = await facade._room_game_state(_CHATROOM)
+            assert drawn is not None
+            assert (drawn.turns_without_play, drawn.clock_outs_in_a_row) == (3, 0)
 
     async def test_a_room_without_a_game_is_not_found(self, lexicon: PackLexicon) -> None:
         world = _World(_people(3), lexicon, _activation())

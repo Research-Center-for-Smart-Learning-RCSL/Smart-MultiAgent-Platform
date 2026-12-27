@@ -1249,6 +1249,8 @@ def _game_state(
     max_dismantles_per_turn: int | None = None,
     deadline: dt.datetime = _STARTED + dt.timedelta(minutes=1, seconds=30),
     table: tuple[tuple[str, ...], ...] = (("氵", "每"), ("木", "木", "木")),
+    turns_without_play: int = 0,
+    clock_outs_in_a_row: int = 0,
 ) -> RoomGameState:
     return RoomGameState(
         status=status,
@@ -1264,6 +1266,8 @@ def _game_state(
         min_set_size=2,
         racks=((_P1, 5), (_P2, 6), (_P3, 4)),
         table=table,
+        turns_without_play=turns_without_play,
+        clock_outs_in_a_row=clock_outs_in_a_row,
     )
 
 
@@ -1292,6 +1296,24 @@ class TestGameSection:
         assert "Sets on the table (2):" in text
         assert "- 氵+每" in text
         assert "- 木+木+木" in text
+
+    def test_agents_are_told_players_see_hands_they_do_not(self) -> None:
+        text = _render_game(_game_state())
+        assert "players see each other's tiles on the board; you are not shown them" in text
+        assert "private" not in text
+
+    def test_a_stall_is_stated_so_the_teacher_can_step_in(self) -> None:
+        assert "placed nothing" not in _render_game(_game_state())
+        drawn = _render_game(_game_state(turns_without_play=3))
+        assert "The last 3 turns in a row placed nothing." in drawn
+        timed_out = _render_game(_game_state(turns_without_play=3, clock_outs_in_a_row=2))
+        assert "The last 3 turns in a row placed nothing; the last 2 of them ran out of time." in timed_out
+
+    def test_a_finished_game_states_no_stall(self) -> None:
+        text = _render_game(
+            _game_state(status="finished", end_reason="stalled", to_move=None, turns_without_play=4)
+        )
+        assert "placed nothing" not in text
 
     def test_a_word_game_prints_each_set_as_its_characters(self) -> None:
         text = _render_game(_game_state(unit="character", table=(("電", "腦"),)))

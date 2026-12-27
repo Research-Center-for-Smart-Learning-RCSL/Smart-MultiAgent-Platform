@@ -81,6 +81,12 @@ Part B depends on a grade-level word list supplied by the research team.
 | Q-13 | One dossier or several? | One dossier with two parts. User choice, 2026-12-20, over three or two dossiers. | Consequence: this dossier can be marked implemented only when Part B's data has arrived and its ACs pass. |
 | Q-14 | What if the number of connected participants differs from the deal's seats? | A deal has one seat count; a start with a different count is refused with a message naming both numbers. User choice, 2026-12-20, over keeping versions per seat count and over dealing a fixed pool at random. | Simplest and fully comparable; the facilitator forms groups of the right size. |
 | Q-15 | May building start before the usual approval summary? | Yes. The user wrote "可以開始施工了" on 2026-12-20 after deciding Q-1 to Q-14, which this dossier takes as approval. | Every design decision with research impact was made by the user in Q-1 to Q-14; the remaining choices in section 5 are engineering choices. |
+| Q-16 | After the first classroom trial, what should players see of other hands? | Every hand is open to every reader of the game; agents still see counts only. User choice, 2026-12-27, over counts only and over open hands for the room creator alone. | In the trial players typed or screenshotted their racks into the chat; in a cooperative game hiding them only added friction. Reverses the private-rack part of [R30.52]. |
+| Q-17 | Who sees the open hands? | Players, the room creator and spectators. User choice, 2026-12-27, over players only. | The creator runs the session and must follow the same board. |
+| Q-18 | Should a round have a time limit by default? | 20 minutes on both shipped types, counted down on the board. User choice, 2026-12-27, over 15 and 30 minutes and over no default. | The trial round ran 25 minutes until the facilitator ended it by hand. |
+| Q-19 | How should the rules be shown? | Two short lines, always in view, replacing the facts line, the collapsible help and the always-on penalty warning; the activity tab card drops its rule list; recent moves are folded by default. User choice, 2026-12-27, over a collapsed help and over a single line. | The user asked for less on screen and for rules that are never hidden. |
+| Q-20 | How should the teacher agent be made more visible? | It steps in unasked on a stall (two clock-outs in a row or an empty pile) without repeating itself, and its latest message is pinned on the board. User choice, 2026-12-27, over marking it in the chat and over correcting its player-count explanation. | In the trial the teacher agent was easy to miss and repeated itself twice. |
+| Q-21 | Does this revision need its own dossier? | No: built directly and recorded here as D-9. User choice, 2026-12-27, over a phase 3 dossier. | The change is a revision of this dossier's board and rules after its own trial. |
 
 ## 4. Current State
 
@@ -389,7 +395,8 @@ Part A
 - [x] AC-10: The export is schema version 6 with the new columns and `game_attempts.csv`, carrying no
   rack tile that was not proposed for the table.
 - [x] AC-11: The shipped course uses 180-second turns and a per-turn limit of 2, and names deals.
-- [ ] AC-12: Backend and frontend suites, lint, types, build and the openapi drift check pass.
+- [x] AC-12: Backend and frontend suites, lint, types, build and the openapi drift check pass.
+  (CI green on `65f54217`, 2026-12-21; the D-9 revision needs its own CI run.)
 
 Part B
 - [ ] AC-13: `smap.lexicon components --ids` adds characters of three or more components under the
@@ -478,6 +485,22 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   throttle, resets the upload key on a new round and keeps focus while reordering a word. No
   set-too-large hint was added: a set over the engine's maximum cannot be in any pack, and the
   maximum is not part of the public rules.
+- **D-9, board and rules revised after the first classroom trial (2026-12-27, Q-16 to Q-21).** The
+  game view now carries every seat's tiles to every reader (`SeatView.tiles`, `SeatOut.tiles`), while
+  the agent view built by `peek` keeps counts only, and [R30.52] is rewritten as "open hands, hidden
+  pile". Both shipped types default to a 20-minute activation limit. The board shows a player strip
+  with each other player's tiles near the top, the round countdown beside the turn clock and pile
+  count, two always-visible rule lines in place of the help disclosure and the penalty warning, the
+  latest message of the agent that started the round, and a folded move log; the activity tab card
+  keeps only the title and the open button. [R30.56] is updated to match, so AC-9's "help" and
+  "penalty warning" are now the rule lines, and AC-9 needs a manual run on the revised board. The
+  pinned message comes from the agent recorded as having started the round, not from a classroom
+  role: roles are disclosed to the room creator only ([R28.10]), and the activation's starting agent
+  is already visible to every reader; a round a person starts pins nothing. The agent state block
+  also states how many of the latest turns in a row placed nothing and how many ran out of time,
+  counted over the last 30 moves, so the teacher agent can see a stall, and it no longer calls hands
+  private. The Chinese Rummy agent pack prompts are updated for open hands, the 20-minute round, the
+  stall rule and not repeating the previous message.
 
 ## 16. Follow-ups
 
