@@ -19,7 +19,7 @@ until 2026-11-01 is frozen in `archive/board-history-to-2026-11.md`.
 
 | Dossier | Type | Status | Title |
 |---|---|---|---|
-| [`2026-12-27-chinese-rummy-phase3-placement-and-copy`](2026-12-27-chinese-rummy-phase3-placement-and-copy/spec.md) | feature | draft | Chinese Rummy phase 3: placement-aware component sets and copyable tiles |
+| [`2026-12-27-chinese-rummy-phase3-placement-and-copy`](2026-12-27-chinese-rummy-phase3-placement-and-copy/spec.md) | feature | approved | Chinese Rummy phase 3: placement-aware component sets and copyable tiles |
 
 ## Blocked
 
