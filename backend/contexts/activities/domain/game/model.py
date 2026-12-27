@@ -73,8 +73,12 @@ class Rules:
     max_dismantles: int | None
     turn_seconds: int
     max_dismantles_per_turn: int | None = None
+    # A component set must match its character's order and structure ([R30.55]).
+    placement: bool = False
 
     def __post_init__(self) -> None:
+        if self.placement and self.unit is not TileUnit.COMPONENT:
+            raise GameConfigInvalid("placement is judged only for component tiles")
         low, high = MIN_SET_SIZE_RANGE
         if not low <= self.min_set_size <= high:
             raise GameConfigInvalid(f"min_set_size must be between {low} and {high}")
@@ -92,7 +96,8 @@ class GameState:
 
     Sets are stored in canonical form (see ``engine.canonical_set``) and ``table``
     is kept sorted, so two equal tables compare equal regardless of how a client
-    ordered them. ``hands`` are sorted tuples indexed by seat.
+    ordered them. ``hands`` are sorted tuples indexed by seat. In a game that judges
+    placement, ``structures`` runs parallel to ``table``; otherwise it is empty.
     """
 
     rules: Rules
@@ -108,6 +113,10 @@ class GameState:
     passes_in_row: int
     status: GameStatus
     end_reason: EndReason | None
+    structures: tuple[Structure | None, ...] = ()
+
+    def structure_of(self, index: int) -> Structure | None:
+        return self.structures[index] if self.structures else None
 
     @property
     def active(self) -> bool:
@@ -135,6 +144,9 @@ class Move:
     removed: tuple[tuple[int, ...], ...] = ()
     placed: int = 0
     penalty: bool = False
+    # Parallel to ``added`` and ``removed`` in a game that judges placement, else empty.
+    added_structures: tuple[Structure | None, ...] = ()
+    removed_structures: tuple[Structure | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

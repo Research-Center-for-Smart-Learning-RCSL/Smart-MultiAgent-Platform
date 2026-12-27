@@ -199,6 +199,7 @@ _PUBLIC_RULES = {
     "max_dismantles": 2,
     "max_dismantles_per_turn": None,
     "turn_seconds": 90,
+    "placement": False,
 }
 
 
@@ -207,6 +208,13 @@ def test_a_game_type_shows_its_rules_and_nothing_of_the_deal() -> None:
 
     assert projected["game"] == _PUBLIC_RULES
     assert "private-pack-name" not in repr(projected)
+
+
+def test_a_type_that_judges_placement_says_so() -> None:
+    config = {**_GAME_CONFIG, "placement": True}
+    projected = broadcast.activity_type_public_payload(_make_type(game_config=config))
+
+    assert projected["game"] == {**_PUBLIC_RULES, "placement": True}
 
 
 def test_a_worksheet_type_has_no_game_block() -> None:

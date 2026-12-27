@@ -190,6 +190,13 @@ _MAP: ErrorMap = {
     game_errors.SetTooSmall: ("activities/game-set-too-small", 422, "A set has too few tiles"),
     game_errors.SetTooLarge: ("activities/game-set-too-large", 422, "A set has too many tiles"),
     game_errors.InvalidSet: ("activities/game-invalid-set", 422, "A set is not a valid word"),
+    # Answered exactly as an invalid set, so a player learns nothing about placement.
+    game_errors.MisplacedSet: ("activities/game-invalid-set", 422, "A set is not a valid word"),
+    game_errors.SetStructureInvalid: (
+        "activities/game-set-structure-invalid",
+        422,
+        "A set's structure does not fit this game",
+    ),
     game_errors.DismantleLimitExceeded: (
         "activities/game-dismantle-limit",
         422,
@@ -220,6 +227,11 @@ _MAP: ErrorMap = {
         "activities/lexicon-unavailable",
         503,
         "The word list for this game is not available",
+    ),
+    game_errors.LexiconUnplaced: (
+        "activities/game-lexicon-unplaced",
+        409,
+        "The word list for this game does not record where components go",
     ),
     game_errors.LexiconInvalid: (
         "activities/lexicon-invalid",

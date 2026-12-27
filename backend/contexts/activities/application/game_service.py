@@ -69,6 +69,7 @@ from contexts.activities.domain.game.errors import (
     GameRosterInvalid,
     GameRuleError,
     LexiconUnavailable,
+    LexiconUnplaced,
 )
 from contexts.activities.domain.models import ActivationStatus, ActivityActivation, ActivityType
 from contexts.activities.infrastructure.game_staging_store import GameStagingStore, StoredStaging
@@ -139,6 +140,10 @@ class GameService:
         """Deal a game for a freshly created activation of a game type."""
         config = parse_game_config(activity_type.game_config)
         lexicon = await self._lexicons.get(config.lexicon)
+        if config.placement and not lexicon.has_structure():
+            raise LexiconUnplaced(
+                f"lexicon pack {config.lexicon!r} records no structures to judge placement by"
+            )
         roster = await self._roster(activation.chatroom_id)
         seed = secrets.randbits(63)
         # With a fixed deal the shuffle is what assigns its racks to people at random.

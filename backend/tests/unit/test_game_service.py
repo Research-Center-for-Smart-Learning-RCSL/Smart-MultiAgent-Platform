@@ -41,6 +41,7 @@ from contexts.activities.domain.game.errors import (
     GameRosterInvalid,
     GameVersionConflict,
     LexiconUnavailable,
+    LexiconUnplaced,
     SetTooSmall,
     TileNotInRack,
 )
@@ -353,6 +354,16 @@ class TestStart:
         world = _World(_people(3), LexiconUnavailable("no lexicon directory"), _activation())
         with patch(_AUDIT, new=AsyncMock()), pytest.raises(LexiconUnavailable):
             await world.service.start_for_activation(activation=world.activation, activity_type=_game_type())
+        assert world.repo.game is None
+
+    async def test_placement_on_a_lexicon_without_structures_fails_the_start(
+        self, lexicon: PackLexicon
+    ) -> None:
+        world = _World(_people(3), lexicon, _activation())
+        with patch(_AUDIT, new=AsyncMock()), pytest.raises(LexiconUnplaced):
+            await world.service.start_for_activation(
+                activation=world.activation, activity_type=_game_type(placement=True)
+            )
         assert world.repo.game is None
 
     async def test_seat_order_is_not_the_id_order(self, lexicon: PackLexicon) -> None:

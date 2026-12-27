@@ -31,7 +31,15 @@ DEFAULT_PILE_SIZE = 6
 PUBLIC_RULE_KEYS = ("unit", "min_set_size", "max_dismantles", "max_dismantles_per_turn", "turn_seconds")
 
 _REQUIRED = ("unit", "min_set_size", "turn_seconds", "lexicon")
-_OPTIONAL = ("max_dismantles", "max_dismantles_per_turn", "rack_size", "pile_size", "deal_set", "deal")
+_OPTIONAL = (
+    "max_dismantles",
+    "max_dismantles_per_turn",
+    "rack_size",
+    "pile_size",
+    "deal_set",
+    "deal",
+    "placement",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +55,7 @@ class GameConfig:
     # The fixed deal every activation of the type plays ([R30.57]). Both or neither.
     deal_set: str | None = None
     deal: str | None = None
+    placement: bool = False
 
     def rules(self) -> Rules:
         return Rules(
@@ -55,6 +64,7 @@ class GameConfig:
             max_dismantles=self.max_dismantles,
             turn_seconds=self.turn_seconds,
             max_dismantles_per_turn=self.max_dismantles_per_turn,
+            placement=self.placement,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -79,6 +89,9 @@ class GameConfig:
             "deal": self.deal,
         }
         stored.update({key: value for key, value in later.items() if value is not None})
+        # Stored only when on, for the same reason: a type stored before phase 3 is off.
+        if self.placement:
+            stored["placement"] = True
         return stored
 
 
@@ -90,7 +103,9 @@ def public_rules(game_config: Mapping[str, Any] | None) -> dict[str, Any] | None
     """
     if not game_config:
         return None
-    return {key: game_config.get(key) for key in PUBLIC_RULE_KEYS}
+    rules = {key: game_config.get(key) for key in PUBLIC_RULE_KEYS}
+    rules["placement"] = game_config.get("placement") is True
+    return rules
 
 
 def parse_game_config(raw: Any) -> GameConfig:
@@ -130,6 +145,11 @@ def parse_game_config(raw: Any) -> GameConfig:
             raise GameConfigInvalid(
                 f"game_config.{key} must be 1 to 64 letters, digits, hyphens or underscores"
             )
+    placement = raw.get("placement", False)
+    if not isinstance(placement, bool):
+        raise GameConfigInvalid("game_config.placement must be true or false")
+    if placement and unit is not TileUnit.COMPONENT:
+        raise GameConfigInvalid("game_config.placement is judged only for the component unit")
     return GameConfig(
         unit=unit,
         min_set_size=_bounded(raw, "min_set_size", 2, 4),
@@ -141,6 +161,7 @@ def parse_game_config(raw: Any) -> GameConfig:
         max_dismantles_per_turn=per_turn,
         deal_set=deal_set,
         deal=deal,
+        placement=placement,
     )
 
 

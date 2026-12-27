@@ -11,6 +11,7 @@ from contexts.activities.domain.game.engine import (
     finish,
     penalty_draw,
     play,
+    set_identity,
     start_game,
 )
 from contexts.activities.domain.game.lexicon import Lexicon, LexiconEntry, PackLexicon
@@ -72,6 +73,7 @@ __all__ = [
     "play",
     "playable_entries",
     "public_rules",
+    "set_identity",
     "start_game",
     "turn_detail",
     "turn_payload_errors",

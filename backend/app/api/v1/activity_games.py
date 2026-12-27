@@ -121,6 +121,8 @@ class GameRulesOut(BaseModel):
     #: Sets one turn may take apart; null when only the round-wide limit applies.
     max_dismantles_per_turn: int | None = None
     turn_seconds: int
+    #: Component sets must match their character's order and structure ([R30.55]).
+    placement: bool = False
 
 
 class SetOut(BaseModel):

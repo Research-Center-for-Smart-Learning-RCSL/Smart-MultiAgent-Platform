@@ -21,7 +21,9 @@ from contexts.activities.domain.game.errors import (
     GameRuleError,
     GameVersionConflict,
     InvalidSet,
+    MisplacedSet,
     NoTilePlayed,
+    SetStructureInvalid,
     SetTooLarge,
     SetTooSmall,
     TableTileRemoved,
@@ -40,15 +42,28 @@ from contexts.activities.domain.game.model import (
     MoveKind,
     Outcome,
     Rules,
+    Structure,
     TileUnit,
 )
 
 
-def canonical_set(unit: TileUnit, tiles: Sequence[int]) -> tuple[int, ...]:
-    """A set's identity. Component sets are unordered, character sets are not.
+def canonical_set(unit: TileUnit, tiles: Sequence[int], *, placement: bool = False) -> tuple[int, ...]:
+    """A set as it is stored. Component sets are unordered, character sets are not.
 
-    Sorting component sets is what keeps a player who merely reorders the tiles of
-    a set from being charged a dismantle.
+    A game that judges placement keeps a component set's order, because the order is
+    part of what the set forms ([R30.55]).
+    """
+    if placement:
+        return tuple(tiles)
+    return set_identity(unit, tiles)
+
+
+def set_identity(unit: TileUnit, tiles: Sequence[int]) -> tuple[int, ...]:
+    """What a set is when counting sets taken apart.
+
+    Sorting component sets is what keeps a player who merely reorders the tiles of a
+    set, or in a game that judges placement changes its structure, from being charged
+    a dismantle (phase 3 Q-8).
     """
     return tuple(sorted(tiles)) if unit is TileUnit.COMPONENT else tuple(tiles)
 
@@ -94,29 +109,34 @@ def play(
     base_version: int,
     table: Sequence[Sequence[int]],
     now: dt.datetime,
+    structures: Sequence[Structure | None] | None = None,
 ) -> Outcome:
     """Replace the table with ``table``, adding at least one tile from the player's rack.
 
     The proposal is the whole next table, as in the physical game, so a rearrangement
-    and a plain addition are the same request. Checks run in a fixed order and the
+    and a plain addition are the same request. ``structures`` runs parallel to
+    ``table`` in a game that judges placement. Checks run in a fixed order and the
     first violation raises; nothing is applied unless all of them pass.
     """
     _guard(state, seat, base_version)
     rules = state.rules
     new_sets, placed = _read_proposal(state, table)
+    new_structures = _read_structures(state, new_sets, structures)
     hand = set(state.hands[seat])
     if not placed <= hand:
         raise TileNotInRack
     for index, tiles in enumerate(new_sets):
-        _check_set(state, lexicon, index, tiles)
+        _check_set(state, lexicon, index, tiles, new_structures[index])
 
-    new = set(new_sets)
-    old = set(state.table)
-    removed = tuple(s for s in state.table if s not in new)
-    added = tuple(s for s in sorted(new_sets) if s not in old)
-    if rules.max_dismantles_per_turn is not None and len(removed) > rules.max_dismantles_per_turn:
+    new_ids = {set_identity(rules.unit, s) for s in new_sets}
+    old_ids = {set_identity(rules.unit, s) for s in state.table}
+    removed_at = [i for i, s in enumerate(state.table) if set_identity(rules.unit, s) not in new_ids]
+    # Tile ids are unique across a table, so ordering by the tiles never compares structures.
+    laid = sorted(zip(new_sets, new_structures, strict=True), key=lambda pair: pair[0])
+    added_at = [i for i, (s, _) in enumerate(laid) if set_identity(rules.unit, s) not in old_ids]
+    if rules.max_dismantles_per_turn is not None and len(removed_at) > rules.max_dismantles_per_turn:
         raise DismantleLimitExceeded
-    if rules.max_dismantles is not None and state.dismantles_used + len(removed) > rules.max_dismantles:
+    if rules.max_dismantles is not None and state.dismantles_used + len(removed_at) > rules.max_dismantles:
         raise DismantleLimitExceeded
 
     hands = list(state.hands)
@@ -124,8 +144,9 @@ def play(
     moved = replace(
         state,
         hands=tuple(hands),
-        table=tuple(sorted(new_sets)),
-        dismantles_used=state.dismantles_used + len(removed),
+        table=tuple(s for s, _ in laid),
+        structures=tuple(st for _, st in laid) if rules.placement else (),
+        dismantles_used=state.dismantles_used + len(removed_at),
         passes_in_row=0,
         version=state.version + 1,
     )
@@ -134,9 +155,11 @@ def play(
         seat=seat,
         turn=state.turn,
         automatic=False,
-        added=added,
-        removed=removed,
+        added=tuple(laid[i][0] for i in added_at),
+        removed=tuple(state.table[i] for i in removed_at),
         placed=len(placed),
+        added_structures=tuple(laid[i][1] for i in added_at) if rules.placement else (),
+        removed_structures=tuple(state.structure_of(i) for i in removed_at) if rules.placement else (),
     )
     return Outcome(_advance(moved, now), move)
 
@@ -150,7 +173,7 @@ def draw(state: GameState, *, seat: int, base_version: int, now: dt.datetime) ->
 # A play refused for one of these broke a rule of the game, and it costs the turn
 # ([R30.51]). Every other refusal is about the request itself (a stale version, a
 # tile the player does not hold, a table tile left out), which the board prevents
-# and a race can cause, so it costs nothing.
+# and a race can cause, so it costs nothing. ``MisplacedSet`` is an ``InvalidSet``.
 PENALISED_RULE_ERRORS: tuple[type[GameRuleError], ...] = (
     InvalidSet,
     SetTooSmall,
@@ -172,6 +195,7 @@ def check_staging(
     base_version: int,
     sets: Sequence[Sequence[int]],
     loose: Sequence[int],
+    structures: Sequence[Structure | None] | None = None,
 ) -> None:
     """Refuse an arrangement the room must not be shown ([R30.52], [R30.56]).
 
@@ -192,6 +216,13 @@ def check_staging(
             if tile not in allowed:
                 raise TileNotInRack(set_index=index)
             seen.add(tile)
+    if structures is not None:
+        if len(structures) != len(sets):
+            raise SetStructureInvalid("one structure per set")
+        # A set in progress may hold any number of tiles, so only whether the game
+        # takes structures at all is checked here.
+        if not state.rules.placement and any(s is not None for s in structures):
+            raise SetStructureInvalid("this game takes no structures")
 
 
 def expire_turns(state: GameState, *, now: dt.datetime) -> tuple[GameState, tuple[Move, ...]]:
@@ -239,7 +270,7 @@ def _read_proposal(
             if tile in seen:
                 raise DuplicateTile(set_index=index)
             seen.add(tile)
-        new_sets.append(canonical_set(state.rules.unit, raw))
+        new_sets.append(canonical_set(state.rules.unit, raw, placement=state.rules.placement))
     on_table = {t for tiles in state.table for t in tiles}
     if on_table - seen:
         raise TableTileRemoved
@@ -249,13 +280,38 @@ def _read_proposal(
     return new_sets, placed
 
 
-def _check_set(state: GameState, lexicon: Lexicon, index: int, tiles: tuple[int, ...]) -> None:
+def _read_structures(
+    state: GameState, new_sets: Sequence[tuple[int, ...]], structures: Sequence[Structure | None] | None
+) -> tuple[Structure | None, ...]:
+    """One structure per proposed set: on every two-tile set when the game judges
+    placement, on none otherwise. Anything else is a malformed request."""
+    given = tuple(structures) if structures is not None else (None,) * len(new_sets)
+    if len(given) != len(new_sets):
+        raise SetStructureInvalid("one structure per set")
+    for index, (tiles, structure) in enumerate(zip(new_sets, given, strict=True)):
+        needed = state.rules.placement and len(tiles) == 2
+        if needed != (structure is not None):
+            raise SetStructureInvalid(set_index=index)
+    return given
+
+
+def _check_set(
+    state: GameState, lexicon: Lexicon, index: int, tiles: tuple[int, ...], structure: Structure | None
+) -> None:
     if len(tiles) < state.rules.min_set_size:
         raise SetTooSmall(set_index=index)
     if len(tiles) > MAX_SET_SIZE:
         raise SetTooLarge(set_index=index)
-    if not lexicon.forms(state.rules.unit, [state.tiles[t] for t in tiles]):
-        raise InvalidSet(set_index=index)
+    values = [state.tiles[t] for t in tiles]
+    if not state.rules.placement:
+        if not lexicon.forms(state.rules.unit, values):
+            raise InvalidSet(set_index=index)
+        return
+    if structure is not None and lexicon.placed_forms(values, structure):
+        return
+    if lexicon.forms(state.rules.unit, values):
+        raise MisplacedSet(set_index=index)
+    raise InvalidSet(set_index=index)
 
 
 def _draw_turn(
