@@ -291,31 +291,31 @@ surface changes.
 
 ## 11. Acceptance Criteria
 
-- [ ] AC-1: The converter writes a `format: 2` component pack whose every entry has `structure`
+- [x] AC-1: The converter writes a `format: 2` component pack whose every entry has `structure`
   from `結構`, and fails when `結構` and the IDS operator disagree; a `format: 1` pack still loads.
-- [ ] AC-2: With placement on, 刀 then 口 in top-bottom forms 召 and not 叨, 口 then 刀 in
+- [x] AC-2: With placement on, 刀 then 口 in top-bottom forms 召 and not 叨, 口 then 刀 in
   left-right forms 叨 and not 召, and 口 then 八 forms 只 in top-bottom and 叭 in left-right; with
   placement off every arrangement forms what it forms today.
-- [ ] AC-3: With placement on, a set whose tiles form a character only in another order or
+- [x] AC-3: With placement on, a set whose tiles form a character only in another order or
   structure is refused, costs the turn and a penalty draw, returns the same problem as an invalid
   set, and is recorded with `activities/game-set-misplaced`.
 - [ ] AC-4: With placement on, the committed table, the move log and the view keep each set's order
   and structure, and `table_forms` matches them; a game started without placement reads and plays
   as before.
-- [ ] AC-5: Reordering or restructuring a committed set does not count as taking it apart; the
+- [x] AC-5: Reordering or restructuring a committed set does not count as taking it apart; the
   result is still checked.
-- [ ] AC-6: `game_config.placement` is accepted only for the component unit, is absent from the
+- [x] AC-6: `game_config.placement` is accepted only for the component unit, is absent from the
   stored config when false, is on by default in the new-type form, appears in `GameRulesOut` and the
   rules line, and a start with placement on and a pack lacking structure is refused with
   `activities/game-lexicon-unplaced`.
-- [ ] AC-7: On the board of a placement game, a staged component set shows a left-right/top-bottom
+- [x] AC-7: On the board of a placement game, a staged component set shows a left-right/top-bottom
   switch, lays its tiles out in that shape, starts left-right, and reorders with arrows in the
   matching direction; committed, read-only and others' staging sets show the same shape; the play
   and staging requests carry the structures.
-- [ ] AC-8: Every tile on the board (rack, loose, staged, committed, other seats' hands, others'
+- [x] AC-8: Every tile on the board (rack, loose, staged, committed, other seats' hands, others'
   staging) has a copy button, enabled for players in and out of turn and for spectators; a click
   writes the face to the clipboard and shows a toast, and a failed write shows `common.copyFailed`.
-- [ ] AC-9: The agent activity block names each placed set's structure, the research export writes
+- [x] AC-9: The agent activity block names each placed set's structure, the research export writes
   placed sets in IDS form, and the Rummy agent pack states the placement rule.
 - [ ] AC-10: On staging, with the regenerated pack and re-verified deals, a scripted run shows 召
   accepted only in its placement, a misplaced set refused and penalised, a structure switch
@@ -366,8 +366,38 @@ Amend **[R30.54]**: append "A set of a game that judges placement is shown with 
 
 ## 15. Deviation Log
 
+- **D-1, two pairs stay ambiguous under placement.** Section 4 lists six pairs that share an order
+  and differ only by structure. Building the real pack shows that four of them do differ (只/叭,
+  吧/邑, 暈/暉, 棗/棘), but 土/士 is 十 over 一 in both, and 冑/胄 reach the same parts through the
+  variant equivalence. Placement cannot tell these apart, so both forms are accepted for them, as
+  they are today. Distinguishing them would need stroke-length data the lexicon does not hold.
+- **D-2, the deal solver and `DealRules` carry no placement.** A deal is verified as solvable without
+  placement. Placement never makes a deal unsolvable, because a perfect team picks the order and
+  structure each character needs; it only removes wrong arrangements. Verdicts are therefore the
+  same, and the lexicon version pin already forces every deal to be re-verified against the new
+  pack.
+- **D-3, structure inputs are lists that default to empty.** `PlayIn.structures` and
+  `StagingIn.structures` are non-optional lists with an empty default, and the route reads an empty
+  list as omitted. The OpenAPI generator renders an optional list as a field that can only be null,
+  which would have made the generated client unable to send it.
+- **D-4, the type form switch appears only when editing a component game.** Section 6 assumed the
+  activity type form edits `game_config`; it does not, and game types are installed from a course,
+  not built in the form. The form therefore shows the placement switch only when editing an
+  existing component game, and sends the stored game config back with that one setting changed.
+  "On by default for new component types" is met by the shipped Chinese Rummy course, whose
+  component type now sets `placement: true`. Stored types keep their setting until edited, as Q-6
+  intended.
+- **D-5, placement tests live in their own file.** Section 12 names `test_rummy_engine.py`; the
+  placement cases are in `test_rummy_placement.py` with their own fixture tiles, and the storage
+  round trips are in `test_game_set_storage.py`, so the existing order-blind tests stay unchanged.
+
 ## 16. Follow-ups
 
 - **FU-1, Part B must carry nested structure.** Phase 2 Part B (three to six components from CJKVI
   IDS) must define how a placed set of more than two components is structured and chosen on the
   board, building on the `structure` field introduced here.
+- **FU-2, the game application layer imports infrastructure classes.** `game_service.py` and
+  `game_view.py` import `GameStagingStore`, `StoredStaging`, `GameRepository`, `StoredGame` and
+  `StoredMove` directly (pre-existing, found by the phase 3 quality audit). This change only added a
+  `structures` field to those records. Protocols and application-owned records would restore the
+  dependency direction.
