@@ -138,6 +138,34 @@ class TestShippedPackContent:
         assert da["every_n_messages"]["enabled"] is False
         assert da["silence_minutes"]["enabled"] is False
 
+    def test_the_rummy_teacher_greets_the_first_arrival_in_an_empty_room(self) -> None:
+        """An on_join wake in a room with no messages fires only for a self-opening
+        agent ([R15.05]). Without it the staging playtest sat two minutes before the
+        teacher spoke, since one student message is below its every-3 threshold.
+        Parsed through the orchestration model, so a key in the wrong place fails."""
+        from contexts.orchestration.domain.models import WakeupConfig
+
+        by_key = {a.key: a for _, a in SHIPPED_AGENTS}
+        ta = WakeupConfig.from_dict(by_key["ta-rummy-teacher"].wakeup_config)
+        assert ta.allow_self_open is True
+        assert ta.triggers.on_join.enabled is True
+        for key in ("sa-rummy-peer", "aa-rummy-analyst"):
+            assert WakeupConfig.from_dict(by_key[key].wakeup_config).allow_self_open is False
+
+    def test_the_rummy_teacher_carries_the_playtest_corrections(self) -> None:
+        """What the 2026-12-27 staging playtest found the teacher doing: praising
+        plays mid-game, repeating a point in its review, and calling newly placed
+        sets "completed". A test cannot show it obeys; it can show the lines that
+        say otherwise are still there, worded against what the turn digest prints
+        (`turn_payload.turn_detail`)."""
+        prompt = {a.key: a for _, a in SHIPPED_AGENTS}["ta-rummy-teacher"].system_prompt
+
+        assert "不稱讚、不點評個別出牌" in prompt
+        assert "已經提過、稱讚過或點評過的組，之後不再提第二次" in prompt
+        assert "`sets added`" in prompt
+        assert "`sets taken apart`" in prompt
+        assert "不要把新放上桌的組說成「補齊」或「接上」原本的組" in prompt
+
     def test_no_pack_ships_call_only(self) -> None:
         """`call_only` also widens A2A: `a2a_scope.evaluate` lets any a2a-enabled
         agent in the project call a call_only agent with no shared context. An
