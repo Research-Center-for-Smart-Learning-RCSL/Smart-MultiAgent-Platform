@@ -924,7 +924,8 @@ class RoomGameState:
 
     Counts and the table only. A rack is a number, the pile is a number, and the only
     faces here are those of sets already placed on the shared table, so nothing built
-    from this type can carry a tile that is still hidden.
+    from this type can carry a tile of a hand or of the pile. Players see each other's
+    hands on the board ([R30.52]); agents are not shown them.
     """
 
     status: str
@@ -942,6 +943,11 @@ class RoomGameState:
     #: ``(subject id, tiles held)`` in seat order.
     racks: tuple[tuple[uuid.UUID, int], ...]
     table: tuple[tuple[str, ...], ...]
+    #: How many of the latest turns, in a row, placed nothing (draws and passes,
+    #: refused plays and clock-outs included), and how many of the latest turns in a
+    #: row ran out of time. Counted over the recent moves only, so a floor, not a total.
+    turns_without_play: int = 0
+    clock_outs_in_a_row: int = 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -113,6 +113,17 @@ from shared_kernel.auth.clients import now
 # platform with more live types than this gets an undercount, which the API
 # reports as approximate rather than silently truncating.
 _POLICY_PREVIEW_SCAN = 500
+
+
+def _trailing(moves: Sequence[MoveView], holds: Callable[[MoveView], bool]) -> int:
+    """How many of the newest moves in a row satisfy ``holds``; ``moves`` is oldest first."""
+    count = 0
+    for move in reversed(moves):
+        if not holds(move):
+            break
+        count += 1
+    return count
+
 
 __all__ = [
     "TIME_LIMIT_MINUTES_RANGE",
@@ -640,6 +651,8 @@ class ActivitiesFacade:
             min_set_size=view.rules["min_set_size"],
             racks=tuple((s.subject_id, s.rack_count) for s in view.seats),
             table=tuple(tuple(t.value for t in tiles) for tiles in view.table),
+            turns_without_play=_trailing(view.recent_moves, lambda m: m.kind != "play"),
+            clock_outs_in_a_row=_trailing(view.recent_moves, lambda m: m.automatic),
         )
 
     # -- Platform wake facts ([R15.28], [R30.46]) ---------------------------

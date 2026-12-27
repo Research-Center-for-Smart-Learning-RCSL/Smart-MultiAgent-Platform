@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -412,6 +412,30 @@ class TestView:
         assert [s.tiles for s in peeked.seats] == [None, None, None]
         assert peeked.my_rack is None
         assert [s.rack_count for s in peeked.seats] == [5, 5, 5]
+
+    async def test_an_agent_is_told_how_long_the_table_has_gone_without_a_play(
+        self, lexicon: PackLexicon
+    ) -> None:
+        """The teacher agent steps in on a stall; it can only see one in its state block."""
+        from contexts.activities.interfaces.facade import ActivitiesFacade
+
+        world = await _started(lexicon, 3)
+        facade = ActivitiesFacade(MagicMock())
+        facade._games_service = world.service
+        two_clocks_later = _T0 + dt.timedelta(seconds=125)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=two_clocks_later):
+            await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+            mover = _mover(world)
+            stalled = await facade._room_game_state(_CHATROOM)
+            assert stalled is not None
+            assert (stalled.turns_without_play, stalled.clock_outs_in_a_row) == (2, 2)
+
+            game = world.repo.game
+            assert game is not None
+            await world.service.draw(chatroom_id=_CHATROOM, subject_id=mover, base_version=game.state.version)
+            drawn = await facade._room_game_state(_CHATROOM)
+            assert drawn is not None
+            assert (drawn.turns_without_play, drawn.clock_outs_in_a_row) == (3, 0)
 
     async def test_a_room_without_a_game_is_not_found(self, lexicon: PackLexicon) -> None:
         world = _World(_people(3), lexicon, _activation())
