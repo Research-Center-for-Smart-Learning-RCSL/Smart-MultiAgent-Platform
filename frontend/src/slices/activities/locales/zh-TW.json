@@ -330,6 +330,8 @@
         "setTooSmall": "有一組的牌太少。",
         "setTooLarge": "有一組的牌太多。",
         "invalidSet": "這一組不是詞語，請重新排列後再試。",
+        "invalidSetComponent": "這一組組不成字，請重新排列後再試。",
+        "invalidSetPlaced": "這一組組不成字，或部件的順序、左右上下排錯了，請重新排列後再試。",
         "dismantleLimit": "拆開的組合太多了。",
         "notFound": "這個聊天室沒有進行中的遊戲。",
         "notParticipant": "你在這個遊戲中沒有座位。",
@@ -344,6 +346,8 @@
       "ruleDismantlePerTurn": "每回合最多拆 {max} 組",
       "refused": {
         "invalidSet": "你出的牌中有一組不是正確的詞語。",
+        "invalidSetComponent": "你出的牌中有一組組不成字。",
+        "invalidSetPlaced": "你出的牌中有一組組不成字，或部件的順序、左右上下排錯了。",
         "setTooSmall": "你出的牌中有一組牌太少。",
         "setTooLarge": "你出的牌中有一組牌太多。",
         "dismantleLimit": "你拆開的組合太多。",

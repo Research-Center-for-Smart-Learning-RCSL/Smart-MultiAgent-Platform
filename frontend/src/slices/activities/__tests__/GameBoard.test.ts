@@ -346,7 +346,9 @@ describe('when the server says no', () => {
     await w.get('[data-testid="game-play"]').trigger('click')
     await flushPromises()
 
-    expect(w.get('[data-testid="game-error"]').text()).toBe('That set is not a word. Rearrange it and try again.')
+    expect(w.get('[data-testid="game-error"]').text()).toBe(
+      'That set does not form a character. Rearrange it and try again.',
+    )
     expect(w.get('[data-testid="game-set"]').classes()).toContain('game-set--bad')
     expect(w.get('[data-testid="game-set"]').findAll('button.game-tile')).toHaveLength(3)
   })
@@ -512,9 +514,33 @@ describe('phase 2 board parts ([R30.56])', () => {
     await flushPromises()
 
     expect(w.get('[data-testid="game-refused"]').text()).toBe(
-      'A set in your play was not a valid word. Your turn ended and you drew a tile.',
+      'A set in your play did not form a character. Your turn ended and you drew a tile.',
     )
     expect(w.find('[data-testid="game-error"]').exists()).toBe(false)
+  })
+
+  it.each([
+    ['character', false, 'A set in your play was not a valid word.'],
+    [
+      'component',
+      true,
+      'A set in your play did not form a character, or its components were in the wrong order or arrangement.',
+    ],
+  ] as const)('names what a %s set must form when a refused play cost the turn', async (unit, placement, reason) => {
+    const rules = { unit, min_set_size: 2, max_dismantles: 2, turn_seconds: 90, placement }
+    getGameMock.mockResolvedValue(buildGameState({ rules, ...(placement ? { table_structures: ['lr'] } : {}) }))
+    const w = await mountBoard()
+    playMock.mockResolvedValue({
+      accepted: false,
+      rejection: { code: 'activities/game-invalid-set', set_index: 0 },
+      state: buildGameState({ rules, version: 4, seat: 2 }),
+    })
+    await rackTile(w, 'Tile 木').trigger('click')
+    await w.get('[data-testid="game-add-to-set"]').trigger('click')
+    await w.get('[data-testid="game-play"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-testid="game-refused"]').text()).toBe(`${reason} Your turn ended and you drew a tile.`)
   })
 
   it('says nothing was drawn when a refused play met an empty pile', async () => {

@@ -129,13 +129,21 @@ const takenApartLine = computed(() => {
   return t('activities.game.takenApartThisTurn', { used: game.takenApartCount.value, max })
 })
 
+/** A set that forms nothing reads differently at each level: a component set forms a
+ *  character, and in a game that judges placement a misplaced set is refused with the
+ *  same problem, so its message has to name order and arrangement as well. */
+function ruleKey(key: string): string {
+  if (key !== 'invalidSet' || state.value?.rules.unit !== 'component') return key
+  return state.value.rules.placement ? 'invalidSetPlaced' : 'invalidSetComponent'
+}
+
 /** Rule broken by the play that just cost this viewer's turn. */
 const REFUSED_KEYS = new Set(['invalidSet', 'setTooSmall', 'setTooLarge', 'dismantleLimit'])
 const refusedLine = computed(() => {
   const key = game.errorKey.value
   const current = state.value
   if (!game.penalised.value || !key || !current) return null
-  const reason = t(`activities.game.refused.${REFUSED_KEYS.has(key) ? key : 'generic'}`)
+  const reason = t(`activities.game.refused.${REFUSED_KEYS.has(key) ? ruleKey(key) : 'generic'}`)
   const penalty = [...current.recent_moves].reverse().find((m) => m.penalty && m.seat === current.my_seat)
   const outcome = penalty?.kind === 'pass' ? t('activities.game.refusedPassed') : t('activities.game.refusedDrew')
   return `${reason} ${outcome}`
@@ -373,7 +381,7 @@ function tileLabel(id: number): string {
         role="alert"
         data-testid="game-error"
       >
-        {{ t(`activities.game.error.${game.errorKey.value}`) }}
+        {{ t(`activities.game.error.${ruleKey(game.errorKey.value)}`) }}
       </p>
       <p
         v-else-if="game.refreshedNotice.value"

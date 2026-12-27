@@ -330,6 +330,8 @@
         "setTooSmall": "A set has too few tiles.",
         "setTooLarge": "A set has too many tiles.",
         "invalidSet": "That set is not a word. Rearrange it and try again.",
+        "invalidSetComponent": "That set does not form a character. Rearrange it and try again.",
+        "invalidSetPlaced": "That set does not form a character, or its components are in the wrong order or arrangement. Rearrange it and try again.",
         "dismantleLimit": "Too many sets have been taken apart.",
         "notFound": "There is no game in this room.",
         "notParticipant": "You do not have a seat in this game.",
@@ -344,6 +346,8 @@
       "ruleDismantlePerTurn": "at most {max} sets taken apart per turn",
       "refused": {
         "invalidSet": "A set in your play was not a valid word.",
+        "invalidSetComponent": "A set in your play did not form a character.",
+        "invalidSetPlaced": "A set in your play did not form a character, or its components were in the wrong order or arrangement.",
         "setTooSmall": "A set in your play had too few tiles.",
         "setTooLarge": "A set in your play had too many tiles.",
         "dismantleLimit": "Your play took apart too many sets.",

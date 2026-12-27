@@ -122,6 +122,7 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
               size="sm"
               variant="ghost"
               icon-only
+              class="game-set__arrow"
               :aria-label="earlierLabel(tile.face)"
               data-testid="game-move-left"
               @click="move(tile.id, position, position - 1, 'left')"
@@ -150,6 +151,7 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
               size="sm"
               variant="ghost"
               icon-only
+              class="game-set__arrow"
               :aria-label="laterLabel(tile.face)"
               data-testid="game-move-right"
               @click="move(tile.id, position, position + 1, 'right')"
@@ -264,13 +266,16 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
   align-items: center;
   gap: var(--space-1);
 }
-/* A stacked pair reads top to bottom, as the character is written. */
+/* A stacked pair reads top to bottom, as the character is written: the tiles sit one
+   above the other at the left edge, with their copy and move controls to their right,
+   so nothing comes between the two halves of the character. */
 .game-set__tiles--stacked {
   flex-direction: column;
   flex-wrap: nowrap;
+  align-items: flex-start;
 }
-.game-set__tiles--stacked .game-set__slot {
-  flex-direction: column;
+.game-set__tiles--stacked .game-set__arrow {
+  order: 1;
 }
 .game-set__slot {
   display: inline-flex;
