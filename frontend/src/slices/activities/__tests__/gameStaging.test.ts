@@ -17,11 +17,13 @@ import {
   newSetFromSelected,
   playedFromRack,
   returnSelected,
+  setStructure,
   stage,
   takeApart,
   takenApart,
   toggleSelected,
   toProposal,
+  toStructures,
   type Staging,
 } from '../composables/gameStaging'
 
@@ -226,16 +228,72 @@ describe('conservation', () => {
     for (let run = 0; run < 200; run++) {
       let s = stage(TABLE, RACK)
       for (let step = 0; step < 25; step++) {
-        const op = next(6)
+        const op = next(7)
         if (op === 0) s = toggleSelected(s, all[next(all.length)]!)
         else if (op === 1) s = newSetFromSelected(s)
         else if (op === 2) s = addSelectedToSet(s, next(Math.max(1, s.sets.length)))
         else if (op === 3) s = takeApart(s, next(Math.max(1, s.sets.length)))
         else if (op === 4) s = returnSelected(s)
+        else if (op === 5) s = setStructure(s, next(Math.max(1, s.sets.length)), next(2) === 0 ? 'lr' : 'tb')
         else s = clearSelection(s)
         expect(everyTile(s), `seed run ${run} step ${step}`).toEqual(all)
         expect(s.sets.every((set) => set.length > 0)).toBe(true)
+        // Structures are parallel to sets, or the play would pair a set with another's.
+        expect(s.structures, `seed run ${run} step ${step}`).toHaveLength(s.sets.length)
       }
     }
+  })
+})
+
+describe('placement ([R30.55])', () => {
+  // The table holds {10,11,12} with no structure and the pair {20,21} stacked.
+  const placed = (): Staging => stage(TABLE, RACK, [null, 'tb'])
+
+  it('keeps the table structures and starts every other set side by side', () => {
+    expect(placed().structures).toEqual(['lr', 'tb'])
+    expect(stage(TABLE, RACK).structures).toEqual(['lr', 'lr'])
+    const grown = newSetFromSelected(selectAll(placed(), 1, 2))
+    expect(grown.structures).toEqual(['lr', 'tb', 'lr'])
+  })
+
+  it('moves a structure with its set when another set is taken apart or emptied', () => {
+    const apart = takeApart(placed(), 0)
+    expect(apart.sets).toEqual([[20, 21]])
+    expect(apart.structures).toEqual(['tb'])
+
+    const emptied = returnSelected(selectAll(placed(), 10, 11, 12))
+    expect(emptied.sets).toEqual([[20, 21]])
+    expect(emptied.structures).toEqual(['tb'])
+  })
+
+  it('switches one set and leaves the rest', () => {
+    const s = setStructure(placed(), 1, 'lr')
+    expect(s.structures).toEqual(['lr', 'lr'])
+    expect(setStructure(s, 1, 'lr')).toBe(s)
+    expect(setStructure(s, 5, 'tb')).toBe(s)
+  })
+
+  it('counts a switch or a reorder as a change only when placement is judged', () => {
+    const server = [null, 'tb'] as const
+    const switched = setStructure(placed(), 1, 'lr')
+    expect(isChanged(switched, TABLE, 'component', true, [...server])).toBe(true)
+    expect(isChanged(switched, TABLE, 'component', false, [...server])).toBe(false)
+
+    const reordered = moveWithinSet(placed(), 0, 0, 2)
+    expect(isChanged(reordered, TABLE, 'component', true, [...server])).toBe(true)
+    expect(isChanged(reordered, TABLE, 'component', false, [...server])).toBe(false)
+
+    expect(isChanged(placed(), TABLE, 'component', true, [...server])).toBe(false)
+  })
+
+  it('never counts a switch or a reorder as taking a set apart', () => {
+    const s = moveWithinSet(setStructure(placed(), 1, 'lr'), 0, 0, 2)
+    expect(takenApart(s, TABLE, 'component')).toBe(0)
+  })
+
+  it('sends a structure for each pair, null for a longer set, and nothing when placement is off', () => {
+    expect(toStructures(placed(), true)).toEqual([null, 'tb'])
+    expect(toStructures(placed(), false)).toEqual([])
+    expect(toProposal(placed())).toEqual(TABLE)
   })
 })

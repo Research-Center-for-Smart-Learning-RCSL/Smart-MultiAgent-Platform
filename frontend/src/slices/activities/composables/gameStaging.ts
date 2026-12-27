@@ -14,11 +14,17 @@
 // re-checks everything against the lexicon and the limits, so a draw of the line
 // here (for example the minimum set size) only spares a request that would fail.
 
+/** How the two components of a character sit: side by side, or stacked. */
+export type Structure = 'lr' | 'tb'
+
 export interface Staging {
   /** Tiles still in hand. */
   readonly rack: readonly number[]
   /** The proposed table, one array of tile ids per set. */
   readonly sets: readonly (readonly number[])[]
+  /** Parallel to `sets`. Kept for every set and sent only when the game judges
+   *  placement ([R30.55]), so a set keeps its structure while tiles move in and out. */
+  readonly structures: readonly Structure[]
   /** Table tiles taken out of a set and not yet placed. */
   readonly loose: readonly number[]
   /** Tiles the player has picked, wherever they are. */
@@ -27,10 +33,18 @@ export interface Staging {
   readonly mine: readonly number[]
 }
 
-export function stage(table: readonly (readonly number[])[], rack: readonly number[]): Staging {
+/** A new set starts side by side, the shape of most characters. */
+export const DEFAULT_STRUCTURE: Structure = 'lr'
+
+export function stage(
+  table: readonly (readonly number[])[],
+  rack: readonly number[],
+  structures: readonly (Structure | null | undefined)[] = [],
+): Staging {
   return {
     rack: [...rack],
     sets: table.map((set) => [...set]),
+    structures: table.map((_, i) => structures[i] ?? DEFAULT_STRUCTURE),
     loose: [],
     selected: [],
     mine: [...rack],
@@ -41,8 +55,15 @@ function without(ids: readonly number[], drop: ReadonlySet<number>): number[] {
   return ids.filter((id) => !drop.has(id))
 }
 
-function tidy(sets: readonly (readonly number[])[]): number[][] {
-  return sets.filter((set) => set.length > 0).map((set) => [...set])
+/** Drop emptied sets, and their structures with them. */
+function tidy(
+  sets: readonly (readonly number[])[],
+  structures: readonly Structure[],
+): { sets: number[][]; structures: Structure[] } {
+  const kept = sets
+    .map((set, i) => ({ set, structure: structures[i] ?? DEFAULT_STRUCTURE }))
+    .filter((x) => x.set.length > 0)
+  return { sets: kept.map((x) => [...x.set]), structures: kept.map((x) => x.structure) }
 }
 
 function known(s: Staging, id: number): boolean {
@@ -79,7 +100,7 @@ export function newSetFromSelected(s: Staging): Staging {
     ...s,
     rack: lifted.rack,
     loose: lifted.loose,
-    sets: tidy([...lifted.sets, [...s.selected]]),
+    ...tidy([...lifted.sets, [...s.selected]], [...s.structures, DEFAULT_STRUCTURE]),
     selected: [],
   }
 }
@@ -92,7 +113,7 @@ export function addSelectedToSet(s: Staging, index: number): Staging {
   if (incoming.length === 0) return clearSelection(s)
   const lifted = lift({ ...s, selected: incoming })
   const sets = lifted.sets.map((set, i) => (i === index ? [...set, ...incoming] : set))
-  return { ...s, rack: lifted.rack, loose: lifted.loose, sets: tidy(sets), selected: [] }
+  return { ...s, rack: lifted.rack, loose: lifted.loose, ...tidy(sets, s.structures), selected: [] }
 }
 
 /** Dissolve a set: the player's own tiles go back to hand, the table's become loose. */
@@ -104,7 +125,10 @@ export function takeApart(s: Staging, index: number): Staging {
     ...s,
     rack: [...s.rack, ...set.filter((id) => mine.has(id))],
     loose: [...s.loose, ...set.filter((id) => !mine.has(id))],
-    sets: tidy(s.sets.filter((_, i) => i !== index)),
+    ...tidy(
+      s.sets.filter((_, i) => i !== index),
+      s.structures.filter((_, i) => i !== index),
+    ),
     selected: [],
   }
 }
@@ -120,12 +144,19 @@ export function returnSelected(s: Staging): Staging {
     ...s,
     rack: [...lifted.rack, ...back],
     loose: [...lifted.loose, ...loosened],
-    sets: tidy(lifted.sets),
+    ...tidy(lifted.sets, s.structures),
     selected: [],
   }
 }
 
-/** Move the tile at `from` to `to` within the set at `index`: a word reads in order. */
+/** Set the structure of the set at `index`. */
+export function setStructure(s: Staging, index: number, structure: Structure): Staging {
+  if (!s.sets[index] || s.structures[index] === structure) return s
+  return { ...s, structures: s.structures.map((x, i) => (i === index ? structure : x)) }
+}
+
+/** Move the tile at `from` to `to` within the set at `index`: a word, and a component
+ *  set whose placement is judged, read in order. */
 export function moveWithinSet(s: Staging, index: number, from: number, to: number): Staging {
   const set = s.sets[index]
   if (!set || from === to || from < 0 || to < 0 || from >= set.length || to >= set.length) return s
@@ -137,9 +168,27 @@ export function moveWithinSet(s: Staging, index: number, from: number, to: numbe
 
 export type TileUnit = 'component' | 'character'
 
-/** A set's identity as the engine compares it: a component set is unordered, a word is not. */
+/** A set's identity as the engine compares it for taking sets apart: a component set
+ *  is unordered, a word is not. Restructuring a placed set never takes it apart. */
 export function setKey(set: readonly number[], unit: TileUnit): string {
   return (unit === 'component' ? [...set].sort((a, b) => a - b) : [...set]).join(',')
+}
+
+/** Whether a set of this size takes a structure in a game that judges placement. */
+export function takesStructure(set: readonly number[]): boolean {
+  return set.length === 2
+}
+
+/** A set as it would be played: in a game that judges placement, its order and, for a
+ *  pair, its structure are part of what it forms. */
+export function placedKey(
+  set: readonly number[],
+  structure: Structure | null | undefined,
+  unit: TileUnit,
+  placement: boolean,
+): string {
+  if (!placement) return setKey(set, unit)
+  return `${takesStructure(set) ? (structure ?? DEFAULT_STRUCTURE) : '-'}:${set.join(',')}`
 }
 
 /** How many sets of the server's table the staged table no longer holds as they were.
@@ -156,15 +205,22 @@ export function playedFromRack(s: Staging): number {
 }
 
 /** Whether the staged table differs from the one the server holds. Set order never
- *  matters; tile order matters within a word, as it does on the server. */
-export function isChanged(s: Staging, serverTable: readonly (readonly number[])[], unit: TileUnit): boolean {
+ *  matters; tile order matters within a word, and order and structure within a set
+ *  whose placement is judged, as they do on the server. */
+export function isChanged(
+  s: Staging,
+  serverTable: readonly (readonly number[])[],
+  unit: TileUnit,
+  placement = false,
+  serverStructures: readonly (Structure | null)[] = [],
+): boolean {
   if (s.loose.length > 0 || s.rack.length !== s.mine.length) return true
-  const key = (sets: readonly (readonly number[])[]): string =>
+  const key = (sets: readonly (readonly number[])[], structures: readonly (Structure | null)[]): string =>
     sets
-      .map((set) => setKey(set, unit))
+      .map((set, i) => placedKey(set, structures[i], unit, placement))
       .sort()
       .join('|')
-  return key(s.sets) !== key(serverTable)
+  return key(s.sets, s.structures) !== key(serverTable, serverStructures)
 }
 
 export interface PlayLimits {
@@ -194,4 +250,11 @@ export function canSubmit(s: Staging, limits: PlayLimits): boolean {
 
 export function toProposal(s: Staging): number[][] {
   return s.sets.map((set) => [...set])
+}
+
+/** The structures to send with `toProposal`: one per set when the game judges
+ *  placement (null for a set that takes none), and none otherwise. */
+export function toStructures(s: Staging, placement: boolean): (Structure | null)[] {
+  if (!placement) return []
+  return s.sets.map((set, i) => (takesStructure(set) ? (s.structures[i] ?? DEFAULT_STRUCTURE) : null))
 }

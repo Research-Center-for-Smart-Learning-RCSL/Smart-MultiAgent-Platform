@@ -341,6 +341,15 @@ watch(mcpAgentId, () => {
   if (!hydrating.value) mcpBindingId.value = ''
 })
 
+// The one game rule this form edits ([R30.50]). Game types are installed from a
+// course, not built here, so the switch exists only when editing a component game,
+// and the rest of the stored game config is sent back untouched.
+const componentGame = computed(() => {
+  const game = props.editType?.game_config
+  return game && game.unit === 'component' ? game : null
+})
+const placement = ref(false)
+
 // Sync the form to the target row each time the modal opens (create -> empty
 // defaults, edit -> the row's disassembled fields). SchemaBuilder is remounted
 // via :key so it re-seeds from the same row.
@@ -352,6 +361,7 @@ watch(
     schemaParseError.value = null
     policyApplied.value = false
     resetForm({ values: applyPolicyDefaults(toFormValues(props.editType ?? null)) })
+    placement.value = componentGame.value?.placement === true
     void nextTick(() => {
       hydrating.value = false
     })
@@ -482,7 +492,11 @@ const onSubmit = handleSubmit((formValues) => {
     // form has no group-consent control, and omitting the value would turn a
     // group-submittable type individual-only on an unrelated rename, and bump
     // its version (a behavioural change) while a round is live.
-    updateMutation.mutate({ ...shared, group_config: props.editType.group_config ?? null })
+    // Sent only when switched: the server keeps an omitted game config as stored.
+    const game = componentGame.value
+    const gameChange =
+      game && (game.placement === true) !== placement.value ? { game_config: { ...game, placement: placement.value } } : {}
+    updateMutation.mutate({ ...shared, group_config: props.editType.group_config ?? null, ...gameChange })
     return
   }
   createMutation.mutate({ key: formValues.key, ...shared })
@@ -780,6 +794,20 @@ function onClose(): void {
           />
         </SFormField>
       </template>
+
+      <SFormField
+        v-if="componentGame"
+        :label="t('activities.typeForm.placement')"
+        name="game_placement"
+        :help="t('activities.typeForm.placementHelp')"
+      >
+        <SCheckbox
+          v-model="placement"
+          data-testid="type-game-placement"
+        >
+          {{ t('activities.typeForm.placementLabel') }}
+        </SCheckbox>
+      </SFormField>
 
       <SFormField
         :label="t('activities.typeForm.scoring')"

@@ -301,10 +301,12 @@ export async function playActivityGame(
   chatroomId: string,
   baseVersion: number,
   table: number[][],
+  /** One per set in a game that judges placement; empty, and then not sent, otherwise. */
+  structures: ('lr' | 'tb' | null)[] = [],
 ): Promise<GamePlayOutcomeOut> {
   return ActivityGamesService.playActivityGameApiChatroomsChatroomIdActivityGamePlaysPost({
     chatroomId,
-    requestBody: { base_version: baseVersion, table },
+    requestBody: { base_version: baseVersion, table, ...(structures.length > 0 ? { structures } : {}) },
   })
 }
 
@@ -315,10 +317,11 @@ export async function putActivityGameStaging(
   baseVersion: number,
   sets: number[][],
   loose: number[],
+  structures: ('lr' | 'tb' | null)[] = [],
 ): Promise<void> {
   await ActivityGamesService.putActivityGameStagingApiChatroomsChatroomIdActivityGameStagingPut({
     chatroomId,
-    requestBody: { base_version: baseVersion, sets, loose },
+    requestBody: { base_version: baseVersion, sets, loose, ...(structures.length > 0 ? { structures } : {}) },
   })
 }
 

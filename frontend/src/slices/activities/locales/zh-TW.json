@@ -212,7 +212,10 @@
       "retentionCapped": "提交紀錄的保留時間。平台政策上限為 {max} 天。留空表示不設限。",
       "defaultTimeLimit": "預設時間限制（分鐘）",
       "defaultTimeLimitHelp": "聊天室未自行設定時，此活動每一回合進行的時間。留空表示沒有預設限制。",
-      "defaultTimeLimitInvalid": "請輸入 1 到 180 之間的整數分鐘數，或留空。"
+      "defaultTimeLimitInvalid": "請輸入 1 到 180 之間的整數分鐘數，或留空。",
+      "placement": "部件位置",
+      "placementLabel": "判定每組部件的順序與左右／上下結構",
+      "placementHelp": "開啟後，一組部件要照字裡的順序排，並選左右或上下，所以「召」和「叨」是不同的組。已開始的一局沿用開始時的設定。"
     },
     "countdown": {
       "minutesLeft": "剩餘 {n} 分鐘",
@@ -377,7 +380,16 @@
       "rulesTurnOtherWord": "輪到的人：把手牌放上桌組成詞（可拆開重組），或抽一張。",
       "lastGameTitle": "上一局的結果",
       "rulePenalty": "出錯會退回並罰抽",
-      "roundLabel": "本局"
+      "roundLabel": "本局",
+      "setContentsPlaced": "第 {n} 組：{faces}，{structure}",
+      "copyTile": "複製 {face}",
+      "copiedTile": "已複製 {face}",
+      "structure": "部件的排法",
+      "structureLeftRight": "左右",
+      "structureTopBottom": "上下",
+      "moveUp": "把 {face} 往上移",
+      "moveDown": "把 {face} 往下移",
+      "rulePlacement": "部件要照字裡的順序與左右或上下的位置排"
     }
   }
 }

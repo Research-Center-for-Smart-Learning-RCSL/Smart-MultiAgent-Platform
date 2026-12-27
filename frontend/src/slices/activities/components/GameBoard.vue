@@ -13,7 +13,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { XMarkIcon } from '@heroicons/vue/24/outline'
 import { SButton, SLoadingSpinner } from '@shared/ui'
-import { setKey } from '../composables/gameStaging'
+import { placedKey } from '../composables/gameStaging'
 import { useGameState } from '../composables/useGameState'
 import { useActivitiesStore } from '../stores/activities'
 import ActivityCountdown from './ActivityCountdown.vue'
@@ -21,6 +21,7 @@ import GameMoveLog from './GameMoveLog.vue'
 import GameSetRow, { type SetTile } from './GameSetRow.vue'
 import GameSummary from './GameSummary.vue'
 import GameTileButton from './GameTileButton.vue'
+import GameTileCopy from './GameTileCopy.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -75,6 +76,7 @@ const rulesLimitsLine = computed(() => {
   if (rules.max_dismantles != null) {
     parts.push(t('activities.game.ruleDismantleLimit', { max: rules.max_dismantles, used: state.value?.dismantles_used ?? 0 }))
   }
+  if (rules.placement) parts.push(t('activities.game.rulePlacement'))
   parts.push(t('activities.game.rulePenalty'), t('activities.game.ruleTurnSeconds', { seconds: rules.turn_seconds }))
   return parts.join(' · ')
 })
@@ -144,6 +146,9 @@ const namesBySeat = computed<Record<number, string>>(() =>
 )
 
 const unit = computed(() => state.value?.rules.unit ?? 'component')
+const placement = computed(() => !!state.value?.rules.placement)
+/** A word reads in order, and so does a component set whose placement is judged. */
+const reorderable = computed(() => unit.value === 'character' || placement.value)
 
 /** What each committed set forms, keyed as the engine compares sets. A staged set
  *  shows a form only while it is still exactly a committed set, so arranging never
@@ -152,7 +157,13 @@ const committedForms = computed(() => {
   const current = state.value
   const forms = new Map<string, readonly string[]>()
   current?.table.forEach((set, index) => {
-    forms.set(setKey(set.map((tile) => tile.id), current.rules.unit), current.table_forms[index] ?? [])
+    const key = placedKey(
+      set.map((tile) => tile.id),
+      current.table_structures?.[index],
+      current.rules.unit,
+      !!current.rules.placement,
+    )
+    forms.set(key, current.table_forms[index] ?? [])
   })
   return forms
 })
@@ -169,6 +180,7 @@ const othersStaging = computed(() => {
   return {
     name: holder ? seatName(holder.seat, holder.subject_id) : t('activities.game.playerFallback', { n: staged.seat + 1 }),
     sets: staged.sets.map((set) => set.map((tile) => ({ id: tile.id, face: tile.value }))),
+    structures: staged.structures ?? [],
     loose: staged.loose,
   }
 })
@@ -325,8 +337,11 @@ function tileLabel(id: number): string {
               <span
                 v-for="tile in seat.tiles"
                 :key="tile.id"
-                class="game-board__mini-tile"
-              >{{ tile.value }}</span>
+                class="game-board__tile-pair"
+              >
+                <span class="game-board__mini-tile">{{ tile.value }}</span>
+                <GameTileCopy :face="tile.value" />
+              </span>
             </span>
           </li>
         </ul>
@@ -391,16 +406,19 @@ function tileLabel(id: number): string {
             :key="index"
             :index="index"
             :tiles="setTiles(ids)"
-            :forms="committedForms.get(setKey(ids, unit)) ?? null"
+            :forms="committedForms.get(placedKey(ids, game.staging.value.structures[index], unit, placement)) ?? null"
             :selected="selected"
             :editable="game.canArrange.value"
-            :reorderable="unit === 'character'"
+            :reorderable="reorderable"
+            :placement="placement"
+            :structure="game.staging.value.structures[index] ?? null"
             :bad="game.badSetIndex.value === index"
             :can-add="!nothingSelected"
             @toggle="game.select($event)"
             @add="game.addToSet(index)"
             @take-apart="game.takeApartSet(index)"
             @move="(from, to) => game.moveInSet(index, from, to)"
+            @restructure="game.restructure(index, $event)"
           />
         </ul>
         <ul
@@ -413,6 +431,8 @@ function tileLabel(id: number): string {
             :index="index"
             :tiles="tiles.map((tile) => ({ id: tile.id, face: tile.value }))"
             :forms="state.table_forms[index] ?? null"
+            :placement="placement"
+            :structure="state.table_structures?.[index] ?? null"
           />
         </ul>
       </section>
@@ -433,6 +453,8 @@ function tileLabel(id: number): string {
             :key="index"
             :index="index"
             :tiles="tiles"
+            :placement="placement"
+            :structure="othersStaging.structures[index] ?? null"
           />
         </ul>
         <div
@@ -443,8 +465,11 @@ function tileLabel(id: number): string {
           <span
             v-for="tile in othersStaging.loose"
             :key="tile.id"
-            class="game-board__plain-tile"
-          >{{ tile.value }}</span>
+            class="game-board__tile-pair"
+          >
+            <span class="game-board__plain-tile">{{ tile.value }}</span>
+            <GameTileCopy :face="tile.value" />
+          </span>
         </div>
       </section>
 
@@ -458,15 +483,20 @@ function tileLabel(id: number): string {
           {{ t('activities.game.loose') }}
         </h3>
         <div class="game-board__tiles">
-          <GameTileButton
+          <span
             v-for="id in game.staging.value.loose"
             :key="id"
-            :face="face(id)"
-            :label="tileLabel(id)"
-            :selected="selected.has(id)"
-            :disabled="!game.canArrange.value"
-            @toggle="game.select(id)"
-          />
+            class="game-board__tile-pair"
+          >
+            <GameTileButton
+              :face="face(id)"
+              :label="tileLabel(id)"
+              :selected="selected.has(id)"
+              :disabled="!game.canArrange.value"
+              @toggle="game.select(id)"
+            />
+            <GameTileCopy :face="face(id)" />
+          </span>
         </div>
       </section>
 
@@ -489,15 +519,20 @@ function tileLabel(id: number): string {
           class="game-board__tiles"
           data-testid="game-rack"
         >
-          <GameTileButton
+          <span
             v-for="id in game.staging.value.rack"
             :key="id"
-            :face="face(id)"
-            :label="tileLabel(id)"
-            :selected="selected.has(id)"
-            :disabled="!game.canArrange.value"
-            @toggle="game.select(id)"
-          />
+            class="game-board__tile-pair"
+          >
+            <GameTileButton
+              :face="face(id)"
+              :label="tileLabel(id)"
+              :selected="selected.has(id)"
+              :disabled="!game.canArrange.value"
+              @toggle="game.select(id)"
+            />
+            <GameTileCopy :face="face(id)" />
+          </span>
         </div>
       </section>
 
@@ -744,6 +779,11 @@ function tileLabel(id: number): string {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+}
+/* A tile and its copy button stay together when the row wraps. */
+.game-board__tile-pair {
+  display: inline-flex;
+  align-items: center;
 }
 .game-board__plain-tile {
   min-width: 2.75rem;
