@@ -530,7 +530,10 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   mid-game. The chatroom host now re-reads the ended round's game once and keeps its summary unless
   another round has started. A live check of that fix then showed a second cause: anyone other than
   the room creator had the activity tab only while a round ran, so a student never had a place to
-  read the kept result. The tab now also stays while a finished game is kept. The run also confirmed
+  read the kept result. The tab now also stays while a finished game is kept, and because the result
+  is read only after the round has gone, the tab is selected again when it arrives. A final live run
+  showed the result to a player whose board was open and to one whose board was closed, and the
+  teacher greeting the first guest about a minute after arrival. The run also confirmed
   the D-10 prompt corrections: no comment on individual plays mid-game, a single review that said
   plainly no set was taken apart, and no "completed" wording.
 
