@@ -1245,6 +1245,8 @@ class TestStagingRoute:
                 "seat": stored.state.seat,
                 "sets": [[{"id": tile, "value": stored.state.tiles[tile]}]],
                 "loose": [],
+                # A game that does not judge placement shows no structures.
+                "structures": [],
             }
         hidden = {t for hand in stored.state.hands for t in hand} - {tile}
         assert not _shown_ids((await _call(sessionmaker, room.owner, "GET", room.url)).json()) & hidden
