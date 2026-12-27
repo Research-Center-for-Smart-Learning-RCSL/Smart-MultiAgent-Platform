@@ -20,7 +20,8 @@ const label = computed(() =>
 )
 
 async function onCopy(): Promise<void> {
-  if (!(await copy(props.face))) toast.error(t('common.copyFailed'))
+  if (await copy(props.face)) toast.success(t('activities.game.copiedTile', { face: props.face }))
+  else toast.error(t('common.copyFailed'))
 }
 </script>
 
