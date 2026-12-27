@@ -29,6 +29,7 @@ import {
 import ActivityCountdown from './ActivityCountdown.vue'
 import ActivityHost from './ActivityHost.vue'
 import GameStatusCard from './GameStatusCard.vue'
+import GameSummary from './GameSummary.vue'
 import GroupProposalCard from './GroupProposalCard.vue'
 import SchemaForm from './SchemaForm.vue'
 
@@ -80,6 +81,8 @@ const fetchedType = ref<ActivityTypePublic | null>(null)
 const completed = ref(false)
 
 const activation = computed(() => store.getActivation(props.chatroomId) ?? null)
+// The last game's result, once its round is over and nothing else has started.
+const finishedGame = computed(() => (activation.value ? null : store.getFinishedGame(props.chatroomId)))
 const { progress } = useActivationProgress({
   chatroomId: () => props.chatroomId,
   isCreator: () => props.isCreator,
@@ -402,6 +405,14 @@ onBeforeUnmount(() => {
     >
       {{ errorMessage }}
     </p>
+
+    <GameSummary
+      v-if="finishedGame"
+      :summary="finishedGame.summary"
+      :title="t('activities.game.lastGameTitle')"
+      :end-line="t(`activities.game.finished.${finishedGame.endReason ?? 'ended'}`)"
+      data-testid="game-last-result"
+    />
 
     <template v-if="activation">
       <!-- Named to everyone, not just the facilitator ([R30.37]): an agent bound

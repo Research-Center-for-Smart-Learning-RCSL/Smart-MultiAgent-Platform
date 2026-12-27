@@ -534,7 +534,14 @@ import { useSessionStore } from '@shared/stores/session'
 import { useOrchestrationStore } from '@shared/stores/orchestration'
 import type { ApprovalWithVotes } from '@shared/types/workflow'
 import { ApprovalCard } from '@slices/workflow'
-import { ActivityPanel, GameBoard, getActiveActivation, readGameRules, useActivitiesStore } from '@slices/activities'
+import {
+  ActivityPanel,
+  GameBoard,
+  getActiveActivation,
+  readGameRules,
+  useActivitiesStore,
+  useLastGameResult,
+} from '@slices/activities'
 import { useCanvasSplitPane } from '@slices/canvas'
 
 const LazyCanvasPanel = defineAsyncComponent(() =>
@@ -600,6 +607,7 @@ const orchStore = useOrchestrationStore()
 const activitiesStore = useActivitiesStore()
 const chatroomId = route.params.chatroomId as string
 const projectId = (route.params.projectId as string) || ''
+useLastGameResult(chatroomId)
 
 // Who "you" are in this room: the guest session when a guest token is held,
 // otherwise the signed-in user. Guest first, because `session.me` can still be
@@ -928,8 +936,12 @@ const observations = useObservations(chatroomId, {
 // current roster). Everyone else keeps the plain presence panel (and never
 // learns an observer exists beyond the neutral disclosure chip).
 const showObserverTab = computed(() => observations.hasObserverSurface.value)
+// A kept game result ([R30.56]) is read in this tab, so it outlives the round.
 const showActivityTab = computed(
-  () => observations.isCreator.value || !!activitiesStore.getActivation(chatroomId),
+  () =>
+    observations.isCreator.value
+    || !!activitiesStore.getActivation(chatroomId)
+    || !!activitiesStore.getFinishedGame(chatroomId),
 )
 const showRailTabs = computed(() => showObserverTab.value || showActivityTab.value)
 // Search, agents and people/observer are one mutually exclusive group wherever
@@ -986,6 +998,14 @@ watch(
     if (activationId) railTab.value = 'activity'
   },
   { immediate: true },
+)
+// The ended round's result is read after the round has gone, so the tab vanishes for
+// that moment and the selection falls back to People; bring both back together.
+watch(
+  () => activitiesStore.getFinishedGame(chatroomId)?.activationId,
+  (activationId) => {
+    if (activationId && !activitiesStore.getActivation(chatroomId)) railTab.value = 'activity'
+  },
 )
 // W-3 (B.3/B.8): the panel is only actually visible when the Observer tab is
 // selected AND its container is on screen — the desktop rail is always shown,

@@ -726,10 +726,16 @@ _JOIN_NOTICE_TOKENS = tx.estimate_tokens(
 
 
 def _joins_in_window(
-    rows: Sequence[Any], joins: Sequence[tuple[uuid.UUID, datetime]]
+    rows: Sequence[Any], joins: Sequence[tuple[uuid.UUID, datetime]], *, room_has_messages: bool = True
 ) -> list[tuple[uuid.UUID, datetime]]:
     """The arrivals from the first dated row on. Before it the model sees nothing an
-    arrival could be placed against, and a turn with no dated row shows none."""
+    arrival could be placed against, and a turn with no dated row shows none.
+
+    A room nobody has written in has nothing before its window, so every recorded
+    arrival is inside it; without them an ``on_join`` wake there ([R15.26]) has no
+    input and ends as ``no_input``."""
+    if not room_has_messages:
+        return sorted(joins, key=lambda j: j[1])
     dated = [t for t in (getattr(r, "created_at", None) for r in rows) if t is not None]
     if not dated:
         return []
@@ -3564,7 +3570,7 @@ class TurnEngine:
                 agent_names, user_names = await self._participant_labels(
                     agent, chatroom_id, history, guests=guests
                 )
-                window_joins = _joins_in_window(stream_rows, joins)
+                window_joins = _joins_in_window(stream_rows, joins, room_has_messages=bool(history))
                 participants = await self._participant_facts(
                     chatroom_id,
                     stream_rows,

@@ -1,0 +1,113 @@
+{
+  "format": 2,
+  "version": "fixture-placed-1",
+  "equivalents": [
+    [
+      "亻",
+      "人"
+    ],
+    [
+      "氵",
+      "水"
+    ]
+  ],
+  "component": [
+    {
+      "text": "休",
+      "parts": [
+        "亻",
+        "木"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "林",
+      "parts": [
+        "木",
+        "木"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "明",
+      "parts": [
+        "日",
+        "月"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "好",
+      "parts": [
+        "女",
+        "子"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "杏",
+      "parts": [
+        "木",
+        "口"
+      ],
+      "structure": "tb"
+    },
+    {
+      "text": "呆",
+      "parts": [
+        "口",
+        "木"
+      ],
+      "structure": "tb"
+    },
+    {
+      "text": "沐",
+      "parts": [
+        "氵",
+        "木"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "相",
+      "parts": [
+        "木",
+        "目"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "如",
+      "parts": [
+        "女",
+        "口"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "仔",
+      "parts": [
+        "亻",
+        "子"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "汝",
+      "parts": [
+        "氵",
+        "女"
+      ],
+      "structure": "lr"
+    },
+    {
+      "text": "胡",
+      "parts": [
+        "古",
+        "月"
+      ],
+      "structure": "lr"
+    }
+  ],
+  "character": []
+}

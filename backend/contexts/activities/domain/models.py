@@ -841,6 +841,9 @@ class ResearchExportGameMove:
     removed: tuple[tuple[str, ...], ...]
     created_at: dt.datetime
     penalty: bool = False
+    # Parallel to ``added`` and ``removed`` ("lr", "tb" or None); empty when no set has one.
+    added_structures: tuple[str | None, ...] = ()
+    removed_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -860,6 +863,7 @@ class ResearchExportGameAttempt:
     set_index: int | None
     proposed: tuple[tuple[str, ...], ...]
     created_at: dt.datetime
+    proposed_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -948,6 +952,10 @@ class RoomGameState:
     #: row ran out of time. Counted over the recent moves only, so a floor, not a total.
     turns_without_play: int = 0
     clock_outs_in_a_row: int = 0
+    #: Whether component sets are judged on order and structure, and, parallel to
+    #: ``table`` when they are, each set's structure ("lr", "tb" or None).
+    placement: bool = False
+    table_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

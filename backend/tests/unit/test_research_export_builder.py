@@ -589,6 +589,41 @@ class TestGameFiles:
         (row,) = _csv(_game_files([game])["game_moves.csv"])
         assert row["added_sets"] == "電腦 / 手機"
 
+    def test_a_placed_set_is_written_in_ids_form(self) -> None:
+        move = GameMoveRow(
+            n=1,
+            seat=0,
+            turn=1,
+            kind="play",
+            automatic=False,
+            placed=2,
+            added=(("刀", "口"), ("木", "木", "木")),
+            removed=(("口", "刀"),),
+            created_at=_T0,
+            added_structures=("tb", None),
+            removed_structures=("lr",),
+        )
+        attempt = GameAttemptRow(
+            n=1,
+            seat=0,
+            turn=1,
+            code="activities/game-set-misplaced",
+            set_index=0,
+            proposed=(("刀", "口"),),
+            created_at=_T0,
+            proposed_structures=("lr",),
+        )
+        game = _game(moves=(move,))
+        game = GameRow(
+            **{name: getattr(game, name) for name in GameRow.__dataclass_fields__ if name != "attempts"},
+            attempts=(attempt,),
+        )
+        files = _game_files([game])
+        (row,) = _csv(files["game_moves.csv"])
+        assert (row["added_sets"], row["removed_sets"]) == ("⿱刀口 / 木+木+木", "⿰口刀")
+        (refused,) = _csv(files["game_attempts.csv"])
+        assert (refused["code"], refused["proposed_sets"]) == ("activities/game-set-misplaced", "⿰刀口")
+
     def test_a_cell_that_starts_like_a_formula_is_defused(self) -> None:
         game = _game(moves=(_move(1, 0, "play", placed=2, added=(("=", "1"),)),))
         (row,) = _csv(_game_files([game])["game_moves.csv"])

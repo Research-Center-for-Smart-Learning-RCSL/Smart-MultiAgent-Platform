@@ -40,8 +40,17 @@ def test_slugs_are_unique_across_the_whole_map() -> None:
     slugs = [spec[0] for spec in _MAP.values()]
     duplicated = {s for s in slugs if slugs.count(s) > 1}
     # The two lexicon failures share one slug on purpose: the facilitator is told
-    # only that the word list is unavailable.
-    assert duplicated <= {"activities/lexicon-unavailable"}
+    # only that the word list is unavailable. A misplaced set is answered as an
+    # invalid one, so the board gives no hint about placement (phase 3 Q-7).
+    assert duplicated <= {"activities/lexicon-unavailable", "activities/game-invalid-set"}
+    assert _MAP[game_errors.MisplacedSet] == _MAP[game_errors.InvalidSet]
+
+
+def test_a_misplaced_set_is_recorded_apart_and_answered_as_an_invalid_one() -> None:
+    exc = game_errors.MisplacedSet(set_index=1)
+    assert exc.code == "activities/game-set-misplaced"
+    assert exc.public_code == game_errors.InvalidSet.code
+    assert game_errors.InvalidSet().public_code == game_errors.InvalidSet.code
 
 
 @pytest.mark.parametrize(
@@ -72,4 +81,4 @@ def test_a_rejected_set_says_which_set() -> None:
     ids=lambda e: e.__name__,
 )
 def test_a_rule_error_carries_the_slug_the_client_receives(error: type[game_errors.GameRuleError]) -> None:
-    assert _MAP[error][0] == error.code
+    assert _MAP[error][0] == error().public_code

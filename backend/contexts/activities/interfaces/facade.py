@@ -49,7 +49,7 @@ from contexts.activities.domain.errors import (
     ActivityTypeViolatesPolicy,
     PlatformActivityTypeReadOnly,
 )
-from contexts.activities.domain.game import GameStatus
+from contexts.activities.domain.game import GameStatus, Structure
 from contexts.activities.domain.group_consent import is_individual_type
 from contexts.activities.domain.models import (
     TIME_LIMIT_MINUTES_RANGE,
@@ -125,6 +125,13 @@ def _trailing(moves: Sequence[MoveView], holds: Callable[[MoveView], bool]) -> i
     return count
 
 
+def _structures(raw: Sequence[str | None] | None) -> tuple[Structure | None, ...] | None:
+    """The route's structure names as the domain's; the route has already validated them."""
+    if raw is None:
+        return None
+    return tuple(Structure(value) if value is not None else None for value in raw)
+
+
 __all__ = [
     "TIME_LIMIT_MINUTES_RANGE",
     "ActivationNotice",
@@ -165,6 +172,7 @@ __all__ = [
     "SeatView",
     "SetView",
     "StagingView",
+    "Structure",
     "SubjectKind",
     "SummaryView",
     "TileView",
@@ -653,6 +661,8 @@ class ActivitiesFacade:
             table=tuple(tuple(t.value for t in tiles) for tiles in view.table),
             turns_without_play=_trailing(view.recent_moves, lambda m: m.kind != "play"),
             clock_outs_in_a_row=_trailing(view.recent_moves, lambda m: m.automatic),
+            placement=bool(view.rules.get("placement")),
+            table_structures=tuple(st.value if st else None for st in view.table_structures),
         )
 
     # -- Platform wake facts ([R15.28], [R30.46]) ---------------------------
@@ -843,10 +853,15 @@ class ActivitiesFacade:
         subject_id: uuid.UUID,
         base_version: int,
         table: Sequence[Sequence[int]],
+        structures: Sequence[str | None] | None = None,
     ) -> PlayResult:
         """A committed play, or a refused one that already cost the turn: commit either way."""
         return await self._games.play(
-            chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version, table=table
+            chatroom_id=chatroom_id,
+            subject_id=subject_id,
+            base_version=base_version,
+            table=table,
+            structures=_structures(structures),
         )
 
     async def put_game_staging(
@@ -857,10 +872,16 @@ class ActivitiesFacade:
         base_version: int,
         sets: Sequence[Sequence[int]],
         loose: Sequence[int],
+        structures: Sequence[str | None] | None = None,
     ) -> StagingPublished | None:
         """Show the room what the player on turn is arranging; ``None`` when it could not be kept."""
         return await self._games.put_staging(
-            chatroom_id=chatroom_id, subject_id=subject_id, base_version=base_version, sets=sets, loose=loose
+            chatroom_id=chatroom_id,
+            subject_id=subject_id,
+            base_version=base_version,
+            sets=sets,
+            loose=loose,
+            structures=_structures(structures),
         )
 
     async def draw_game(

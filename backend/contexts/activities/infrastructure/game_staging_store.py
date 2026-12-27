@@ -23,6 +23,7 @@ from typing import Any
 
 from redis.asyncio import Redis
 
+from contexts.activities.domain.game.model import Structure
 from shared_kernel.auth.clients import get_redis
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,8 @@ class StoredStaging:
     seat: int
     sets: tuple[tuple[int, ...], ...]
     loose: tuple[int, ...]
+    # Parallel to ``sets`` in a game that judges placement, else empty.
+    structures: tuple[Structure | None, ...] = ()
 
 
 def _key(game_id: uuid.UUID) -> str:
@@ -56,6 +59,7 @@ class GameStagingStore:
                 "seat": staging.seat,
                 "sets": [list(s) for s in staging.sets],
                 "loose": list(staging.loose),
+                "structures": [st.value if st else None for st in staging.structures],
             }
         )
         try:
@@ -85,6 +89,7 @@ def _parse(raw: str) -> StoredStaging | None:
             seat=int(data["seat"]),
             sets=tuple(tuple(int(t) for t in s) for s in data["sets"]),
             loose=tuple(int(t) for t in data["loose"]),
+            structures=tuple(Structure(v) if v is not None else None for v in data.get("structures", ())),
         )
     except (ValueError, TypeError, KeyError):
         return None

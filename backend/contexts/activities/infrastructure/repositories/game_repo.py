@@ -23,6 +23,7 @@ from contexts.activities.domain.game import (
     GameState,
     GameStatus,
     Move,
+    Structure,
     parse_game_config,
 )
 from contexts.activities.domain.game.errors import GameVersionConflict
@@ -80,6 +81,8 @@ class StoredMove:
     placed: int
     created_at: dt.datetime
     penalty: bool = False
+    added_structures: tuple[Structure | None, ...] = ()
+    removed_structures: tuple[Structure | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,8 +97,29 @@ class MoveCounts:
     refused: int
 
 
-def _sets(raw: Any) -> tuple[tuple[int, ...], ...]:
-    return tuple(tuple(int(t_) for t_ in s) for s in raw)
+def _placed_sets(raw: Any) -> tuple[tuple[tuple[int, ...], ...], tuple[Structure | None, ...]]:
+    """Sets as stored: a list of tile ids, or ``{"tiles", "structure"}`` for a set
+    of a game that judges placement (phase 3, no migration: the columns are JSONB)."""
+    tiles: list[tuple[int, ...]] = []
+    structures: list[Structure | None] = []
+    for item in raw:
+        if isinstance(item, dict):
+            tiles.append(tuple(int(t_) for t_ in item["tiles"]))
+            structures.append(Structure(item["structure"]) if item.get("structure") else None)
+        else:
+            tiles.append(tuple(int(t_) for t_ in item))
+            structures.append(None)
+    return tuple(tiles), tuple(structures)
+
+
+def _stored_sets(sets: Sequence[Sequence[int]], structures: Sequence[Structure | None] = ()) -> list[Any]:
+    """The JSONB form of ``sets``; ``structures`` is parallel, or empty for none."""
+    out: list[Any] = []
+    for index, tiles in enumerate(sets):
+        structure = structures[index] if structures else None
+        ids = [int(t_) for t_ in tiles]
+        out.append(ids if structure is None else {"tiles": ids, "structure": structure.value})
+    return out
 
 
 class GameRepository:
@@ -130,7 +154,7 @@ class GameRepository:
                 deal=deal,
                 tiles=list(state.tiles),
                 pile=list(state.pile),
-                table_sets=[list(s) for s in state.table],
+                table_sets=_stored_sets(state.table, state.structures),
                 seat=state.seat,
                 turn=state.turn,
                 turn_deadline=state.turn_deadline,
@@ -177,12 +201,14 @@ class GameRepository:
             )
         ).all()
         config = dict(game.config)
+        rules = parse_game_config(config).rules()
+        table, structures = _placed_sets(game.table_sets)
         state = GameState(
-            rules=parse_game_config(config).rules(),
+            rules=rules,
             tiles=tuple(game.tiles),
             hands=tuple(tuple(int(x) for x in h.tiles) for h in hands),
             pile=tuple(int(x) for x in game.pile),
-            table=_sets(game.table_sets),
+            table=table,
             seat=game.seat,
             turn=game.turn,
             turn_deadline=game.turn_deadline,
@@ -191,6 +217,7 @@ class GameRepository:
             passes_in_row=game.passes_in_row,
             status=GameStatus(game.status),
             end_reason=EndReason(game.end_reason) if game.end_reason is not None else None,
+            structures=structures if rules.placement else (),
         )
         return StoredGame(
             id=game.id,
@@ -221,7 +248,7 @@ class GameRepository:
             "end_reason": state.end_reason.value if state.end_reason is not None else None,
             "version": state.version,
             "pile": list(state.pile),
-            "table_sets": [list(s) for s in state.table],
+            "table_sets": _stored_sets(state.table, state.structures),
             "seat": state.seat,
             "turn": state.turn,
             "turn_deadline": state.turn_deadline,
@@ -259,8 +286,8 @@ class GameRepository:
                     "turn": move.turn,
                     "kind": move.kind.value,
                     "automatic": move.automatic,
-                    "added": [list(s) for s in move.added],
-                    "removed": [list(s) for s in move.removed],
+                    "added": _stored_sets(move.added, move.added_structures),
+                    "removed": _stored_sets(move.removed, move.removed_structures),
                     "placed": move.placed,
                     "penalty": move.penalty,
                 }
@@ -278,6 +305,7 @@ class GameRepository:
         proposed: Sequence[Sequence[int]],
         code: str,
         set_index: int | None,
+        structures: Sequence[Structure | None] = (),
     ) -> None:
         """Append a refused play. The caller holds the game row lock, which is what
         makes the next number safe to take as one more than the last."""
@@ -295,7 +323,7 @@ class GameRepository:
                 version=version,
                 turn=turn,
                 seat=seat,
-                proposed=[[int(t_) for t_ in s] for s in proposed],
+                proposed=_stored_sets(proposed, structures),
                 code=code,
                 set_index=set_index,
             )
@@ -410,6 +438,8 @@ class GameRepository:
         moves: dict[uuid.UUID, list[ResearchExportGameMove]] = {}
         for m in move_rows:
             face = faces[m.game_id]
+            added, added_structures = _placed_sets(m.added)
+            removed, removed_structures = _placed_sets(m.removed)
             moves.setdefault(m.game_id, []).append(
                 ResearchExportGameMove(
                     n=m.n,
@@ -418,10 +448,12 @@ class GameRepository:
                     kind=m.kind,
                     automatic=m.automatic,
                     placed=m.placed,
-                    added=tuple(tuple(face[int(i)] for i in s) for s in m.added),
-                    removed=tuple(tuple(face[int(i)] for i in s) for s in m.removed),
+                    added=tuple(tuple(face[i] for i in s) for s in added),
+                    removed=tuple(tuple(face[i] for i in s) for s in removed),
                     created_at=m.created_at,
                     penalty=m.penalty,
+                    added_structures=tuple(st.value if st else None for st in added_structures),
+                    removed_structures=tuple(st.value if st else None for st in removed_structures),
                 )
             )
         attempt_rows = (
@@ -434,6 +466,7 @@ class GameRepository:
         attempts: dict[uuid.UUID, list[ResearchExportGameAttempt]] = {}
         for a in attempt_rows:
             face = faces[a.game_id]
+            proposed, proposed_structures = _placed_sets(a.proposed)
             attempts.setdefault(a.game_id, []).append(
                 ResearchExportGameAttempt(
                     n=a.n,
@@ -441,8 +474,9 @@ class GameRepository:
                     turn=a.turn,
                     code=a.code,
                     set_index=a.set_index,
-                    proposed=tuple(tuple(face[int(i)] for i in s) for s in a.proposed),
+                    proposed=tuple(tuple(face[i] for i in s) for s in proposed),
                     created_at=a.created_at,
+                    proposed_structures=tuple(st.value if st else None for st in proposed_structures),
                 )
             )
 
@@ -488,17 +522,21 @@ class GameRepository:
 
 
 def _stored_move(r: Any) -> StoredMove:
+    added, added_structures = _placed_sets(r.added)
+    removed, removed_structures = _placed_sets(r.removed)
     return StoredMove(
         n=r.n,
         seat=r.seat,
         turn=r.turn,
         kind=r.kind,
         automatic=r.automatic,
-        added=_sets(r.added),
-        removed=_sets(r.removed),
+        added=added,
+        removed=removed,
         placed=r.placed,
         created_at=r.created_at,
         penalty=r.penalty,
+        added_structures=added_structures if any(added_structures) else (),
+        removed_structures=removed_structures if any(removed_structures) else (),
     )
 
 

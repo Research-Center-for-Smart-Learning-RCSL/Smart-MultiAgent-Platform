@@ -325,6 +325,9 @@ class GameMoveRow:
     removed: tuple[tuple[str, ...], ...]
     created_at: datetime
     penalty: bool = False
+    # Parallel to ``added`` and ``removed`` ("lr", "tb" or None) in a game that judges placement.
+    added_structures: tuple[str | None, ...] = ()
+    removed_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,6 +339,7 @@ class GameAttemptRow:
     set_index: int | None
     proposed: tuple[tuple[str, ...], ...]
     created_at: datetime
+    proposed_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -617,8 +621,8 @@ class ResearchExportBuilder:
                         move.placed,
                         len(move.added),
                         len(move.removed),
-                        _cell(_faces(move.added, joiner)),
-                        _cell(_faces(move.removed, joiner)),
+                        _cell(_faces(move.added, joiner, move.added_structures)),
+                        _cell(_faces(move.removed, joiner, move.removed_structures)),
                         _iso(move.created_at),
                         _seconds_between(game.created_at, move.created_at),
                     ]
@@ -644,7 +648,7 @@ class ResearchExportBuilder:
                         attempt.seat,
                         _cell(attempt.code),
                         attempt.set_index,
-                        _cell(_faces(attempt.proposed, joiner)),
+                        _cell(_faces(attempt.proposed, joiner, attempt.proposed_structures)),
                         _iso(attempt.created_at),
                         _seconds_between(game.created_at, attempt.created_at),
                     ]
@@ -859,8 +863,18 @@ def _seat_cells(seat: tuple[uuid.UUID, bool] | None) -> tuple[str, str]:
     return (subject_code(seat[0]), "guest" if seat[1] else "user")
 
 
-def _faces(sets: tuple[tuple[str, ...], ...], joiner: str) -> str:
-    return " / ".join(joiner.join(s) for s in sets)
+# A placed set is written in IDS form, structure first (⿱刀口), so the export
+# says how the tiles were arranged and not only which tiles they were.
+_IDS_OPERATORS = {"lr": "⿰", "tb": "⿱"}
+
+
+def _faces(sets: tuple[tuple[str, ...], ...], joiner: str, structures: tuple[str | None, ...] = ()) -> str:
+    def one(index: int, faces: tuple[str, ...]) -> str:
+        structure = structures[index] if index < len(structures) else None
+        operator = _IDS_OPERATORS.get(structure) if structure else None
+        return f"{operator}{''.join(faces)}" if operator else joiner.join(faces)
+
+    return " / ".join(one(i, s) for i, s in enumerate(sets))
 
 
 def _iso(value: datetime | None) -> str | None:

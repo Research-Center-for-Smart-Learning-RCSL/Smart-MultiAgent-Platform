@@ -5,6 +5,7 @@
 import type { TileOut } from './TileOut';
 export type SetOut = {
     forms: Array<string>;
+    structure?: ('lr' | 'tb' | null);
     tiles: Array<TileOut>;
 };
 

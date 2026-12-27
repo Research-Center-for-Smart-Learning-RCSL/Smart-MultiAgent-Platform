@@ -23,6 +23,7 @@ from contexts.activities.domain.game import (
     LexiconEntry,
     PackLexicon,
     Rules,
+    Structure,
     TileUnit,
     draw,
     expire_turns,
@@ -255,6 +256,49 @@ class TestPack:
         assert lexicon.forms(TileUnit.COMPONENT, ["日", "木"]) == ()
         assert lexicon.forms(TileUnit.CHARACTER, ["明", "光"]) == ()
 
+    def test_a_format_1_pack_has_no_structure_and_no_placed_forms(self, lexicon: PackLexicon) -> None:
+        assert not lexicon.has_structure()
+        assert lexicon.placed_forms(["口", "木"], Structure.LEFT_RIGHT) == ()
+
+    def test_a_placed_lookup_needs_the_order_and_the_structure(self) -> None:
+        lexicon = parse_lexicon_pack(
+            {
+                "format": 2,
+                "version": "placed-1",
+                "equivalents": [["阝", "邑"]],
+                "component": [
+                    {"text": "召", "parts": ["刀", "口"], "structure": "tb"},
+                    {"text": "叨", "parts": ["口", "刀"], "structure": "lr"},
+                    {"text": "只", "parts": ["口", "八"], "structure": "tb"},
+                    {"text": "叭", "parts": ["口", "八"], "structure": "lr"},
+                    {"text": "邵", "parts": ["召", "阝"], "structure": "lr"},
+                ],
+            }
+        )
+
+        assert lexicon.has_structure()
+        assert lexicon.placed_forms(["刀", "口"], Structure.TOP_BOTTOM) == ("召",)
+        assert lexicon.placed_forms(["刀", "口"], Structure.LEFT_RIGHT) == ()
+        assert lexicon.placed_forms(["口", "刀"], Structure.LEFT_RIGHT) == ("叨",)
+        assert lexicon.placed_forms(["口", "八"], Structure.TOP_BOTTOM) == ("只",)
+        assert lexicon.placed_forms(["口", "八"], Structure.LEFT_RIGHT) == ("叭",)
+        assert lexicon.placed_forms(["召", "邑"], Structure.LEFT_RIGHT) == ("邵",)
+        assert lexicon.forms(TileUnit.COMPONENT, ["口", "八"]) == ("只", "叭")
+
+    def test_a_pack_with_one_component_entry_lacking_a_structure_is_not_placed(self) -> None:
+        lexicon = parse_lexicon_pack(
+            {
+                "format": 2,
+                "version": "mixed-1",
+                "component": [
+                    {"text": "召", "parts": ["刀", "口"], "structure": "tb"},
+                    {"text": "休", "parts": ["亻", "木"]},
+                ],
+            }
+        )
+
+        assert not lexicon.has_structure()
+
     def test_a_missing_pack_is_reported_not_raised_raw(self, tmp_path: Path) -> None:
         with pytest.raises(LexiconInvalid, match="not available"):
             load_lexicon_pack(tmp_path, "absent")
@@ -284,7 +328,17 @@ class TestPack:
     @pytest.mark.parametrize(
         "mutate",
         [
-            lambda d: d.update(format=2),
+            lambda d: d.update(format=3),
+            lambda d: d["component"].append({"text": "x", "parts": ["a", "b"], "structure": "lr"}),
+            lambda d: d.update(format=2) or d["character"].append({"text": "光明", "structure": "lr"}),
+            lambda d: (
+                d.update(format=2)
+                or d["component"].append({"text": "x", "parts": ["a", "b", "c"], "structure": "lr"})
+            ),
+            lambda d: (
+                d.update(format=2)
+                or d["component"].append({"text": "x", "parts": ["a", "b"], "structure": "in"})
+            ),
             lambda d: d.update(version=""),
             lambda d: d.update(unknown=1),
             lambda d: d["component"].append({"text": "x"}),

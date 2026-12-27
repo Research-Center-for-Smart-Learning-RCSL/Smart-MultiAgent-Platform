@@ -106,6 +106,23 @@ describe('what a seated player sees', () => {
     expect(w.findAll('[data-testid="game-seat-tiles"]')).toHaveLength(3)
   })
 
+  it('tells only the player on turn that it is their turn', async () => {
+    const mine = await mountBoard()
+    expect(mine.get('[data-testid="game-rules"]').text()).toContain('Your turn: put tiles')
+    mine.unmount()
+
+    getGameMock.mockResolvedValue(buildGameState({ my_seat: null, my_rack: null }))
+    const watcher = await mountBoard()
+    const watcherRules = watcher.get('[data-testid="game-rules"]').text()
+    expect(watcherRules).not.toContain('Your turn')
+    expect(watcherRules).toContain('On a turn: the player puts tiles on the table to make characters')
+    watcher.unmount()
+
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    const waiting = await mountBoard()
+    expect(waiting.get('[data-testid="game-rules"]').text()).not.toContain('Your turn')
+  })
+
   it('falls back to a numbered player for someone it has no name for', async () => {
     const w = await mountBoard({ participantNames: {} })
 
@@ -263,7 +280,7 @@ describe('arranging and playing', () => {
     await w.get('[data-testid="game-play"]').trigger('click')
     await flushPromises()
 
-    expect(playMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]])
+    expect(playMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]], [])
     expect(w.get('[data-testid="game-turn"]').text()).toBe('Waiting for Cat')
   })
 
@@ -456,6 +473,18 @@ describe('phase 2 board parts ([R30.56])', () => {
     expect(w.find('[data-testid="game-teacher-tip"]').exists()).toBe(false)
   })
 
+  it('hands a finished game to the store, so its result outlives the round', async () => {
+    const summary = { turns: 9, plays: 3, draws: 4, passes: 1, automatic: 2, penalties: 1, refused: 1, dismantles_used: 2, tiles_left: 5 }
+    getGameMock.mockResolvedValue(buildGameState({ status: 'finished', end_reason: 'time_up', summary }))
+    await mountBoard()
+    expect(useActivitiesStore().getFinishedGame(ROOM)).toEqual({ activationId: 'act_1', endReason: 'time_up', summary })
+  })
+
+  it('hands nothing to the store while the game is still running', async () => {
+    await mountBoard()
+    expect(useActivitiesStore().getFinishedGame(ROOM)).toBeNull()
+  })
+
   it('shows the arrangement of the player on turn read only, with no verdict on it', async () => {
     getGameMock.mockResolvedValue(
       buildGameState({ seat: 0, staging: { seat: 0, sets: [[word(10, '木'), word(11, '木'), word(20, '口')]], loose: [] } }),
@@ -464,7 +493,9 @@ describe('phase 2 board parts ([R30.56])', () => {
     const staged = w.get('[data-testid="game-others-staging"]')
     expect(staged.text()).toContain('Amy is arranging (not played yet)')
     expect(staged.text()).toContain('口')
-    expect(staged.findAll('button')).toHaveLength(0)
+    // Nothing there moves a tile; each tile can only be copied ([R30.56]).
+    expect(staged.findAll('button:not([data-testid="game-tile-copy"])')).toHaveLength(0)
+    expect(staged.findAll('[data-testid="game-tile-copy"]')).toHaveLength(3)
     expect(staged.find('[data-testid="game-set-forms"]').exists()).toBe(false)
   })
 
@@ -577,5 +608,109 @@ describe('closing', () => {
     const w = await mountBoard({ showHeader: false })
     expect(w.find('[data-testid="game-close"]').exists()).toBe(false)
     expect(w.find('.game-board__title').exists()).toBe(false)
+  })
+})
+
+describe('placement ([R30.55])', () => {
+  const placedGame = (overrides: Record<string, unknown> = {}) =>
+    buildGameState({
+      rules: { unit: 'component', min_set_size: 2, max_dismantles: 2, turn_seconds: 90, placement: true },
+      table_structures: ['tb'],
+      ...overrides,
+    })
+
+  it('draws a placed pair in its shape and states the rule', async () => {
+    getGameMock.mockResolvedValue(placedGame())
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-set-tiles"]').attributes('data-structure')).toBe('tb')
+    expect(w.get('[data-testid="game-set-tiles"]').classes()).toContain('game-set__tiles--stacked')
+    expect(w.get('[data-testid="game-set"]').attributes('aria-label')).toBe('Set 1: 木 木, Top-bottom')
+    expect(w.get('[data-testid="game-structure-tb"]').attributes('aria-pressed')).toBe('true')
+    expect(w.get('[data-testid="game-rules"]').text()).toContain('left-right or top-bottom')
+  })
+
+  it('says nothing about structure in a game that does not judge it', async () => {
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-set-tiles"]').attributes('data-structure')).toBeUndefined()
+    expect(w.find('[data-testid="game-structure"]').exists()).toBe(false)
+    expect(w.get('[data-testid="game-rules"]').text()).not.toContain('top-bottom')
+  })
+
+  it('moves a stacked tile up and down rather than left and right', async () => {
+    getGameMock.mockResolvedValue(placedGame())
+    const w = await mountBoard()
+    const set = w.get('[data-testid="game-set"]')
+    expect(set.get('[data-testid="game-move-right"]').attributes('aria-label')).toBe('Move 木 down')
+    expect(set.get('[data-testid="game-move-left"]').attributes('aria-label')).toBe('Move 木 up')
+  })
+
+  it('sends the shape the player chose for each set, and hides a form the new shape may not make', async () => {
+    getGameMock.mockResolvedValue(placedGame())
+    playMock.mockResolvedValue({ accepted: true, rejection: null, state: placedGame({ version: 4, seat: 2 }) })
+    const w = await mountBoard()
+    expect(w.find('[data-testid="game-set-forms"]').exists()).toBe(true)
+
+    await w.get('[data-testid="game-structure-lr"]').trigger('click')
+    expect(w.get('[data-testid="game-set-tiles"]').attributes('data-structure')).toBe('lr')
+    expect(w.find('[data-testid="game-set-forms"]').exists()).toBe(false)
+
+    await rackTile(w, 'Tile 日').trigger('click')
+    await rackTile(w, 'Tile 月').trigger('click')
+    await w.get('[data-testid="game-new-set"]').trigger('click')
+    const fresh = w.findAll('[data-testid="game-set"]')[1]!
+    expect(fresh.get('[data-testid="game-set-tiles"]').attributes('data-structure')).toBe('lr')
+    await fresh.get('[data-testid="game-structure-tb"]').trigger('click')
+    await w.get('[data-testid="game-play"]').trigger('click')
+    await flushPromises()
+
+    expect(playMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11], [3, 4]], ['lr', 'tb'])
+  })
+
+  it('shows a spectator the shape without the switch', async () => {
+    getGameMock.mockResolvedValue(placedGame({ my_seat: null, my_rack: null }))
+    const w = await mountBoard()
+    expect(w.get('[data-testid="game-set-tiles"]').attributes('data-structure')).toBe('tb')
+    expect(w.find('[data-testid="game-structure"]').exists()).toBe(false)
+  })
+})
+
+describe('copying a tile ([R30.56])', () => {
+  function stubClipboard(writeText: unknown): void {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: writeText === undefined ? undefined : { writeText },
+      configurable: true,
+      writable: true,
+    })
+  }
+  afterEach(() => stubClipboard(undefined))
+
+  it('copies any tile on the board out of turn, while the tiles themselves stay locked', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    getGameMock.mockResolvedValue(buildGameState({ seat: 2 }))
+    const w = await mountBoard()
+
+    for (const button of w.findAll('button.game-tile')) expect(button.attributes('disabled')).toBeDefined()
+    const rackCopies = w.get('[data-testid="game-rack"]').findAll('[data-testid="game-tile-copy"]')
+    expect(rackCopies).toHaveLength(4)
+    expect(rackCopies[0]!.attributes('disabled')).toBeUndefined()
+    expect(rackCopies[0]!.attributes('aria-label')).toBe('Copy 亻')
+
+    await rackCopies[0]!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('亻')
+    expect(rackCopies[0]!.attributes('aria-label')).toBe('Copied 亻')
+
+    const seatCopies = w.findAll('[data-testid="game-seat-tiles"] [data-testid="game-tile-copy"]')
+    expect(seatCopies).toHaveLength(6 + 7)
+    expect(w.get('[data-testid="game-set"]').findAll('[data-testid="game-tile-copy"]')).toHaveLength(2)
+  })
+
+  it('copying never selects the tile beside it', async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined))
+    const w = await mountBoard()
+    await w.get('[data-testid="game-rack"]').findAll('[data-testid="game-tile-copy"]')[1]!.trigger('click')
+    await flushPromises()
+    expect(rackTile(w, 'Tile 木').attributes('aria-pressed')).toBe('false')
   })
 })

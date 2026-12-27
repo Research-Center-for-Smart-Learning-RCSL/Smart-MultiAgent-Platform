@@ -11,6 +11,7 @@ from contexts.activities.domain.game.engine import (
     finish,
     penalty_draw,
     play,
+    set_identity,
     start_game,
 )
 from contexts.activities.domain.game.lexicon import Lexicon, LexiconEntry, PackLexicon
@@ -25,6 +26,7 @@ from contexts.activities.domain.game.model import (
     MoveKind,
     Outcome,
     Rules,
+    Structure,
     TileUnit,
 )
 from contexts.activities.domain.game.turn_payload import (
@@ -55,6 +57,7 @@ __all__ = [
     "Outcome",
     "PackLexicon",
     "Rules",
+    "Structure",
     "TileUnit",
     "assert_game_type_shape",
     "build_turn_payload",
@@ -70,6 +73,7 @@ __all__ = [
     "play",
     "playable_entries",
     "public_rules",
+    "set_identity",
     "start_game",
     "turn_detail",
     "turn_payload_errors",

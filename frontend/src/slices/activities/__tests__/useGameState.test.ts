@@ -236,7 +236,7 @@ describe('sending a play', () => {
 
     await game.play()
 
-    expect(playMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]])
+    expect(playMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]], [])
     expect(game.state.value?.version).toBe(4)
     expect(game.myTurn.value).toBe(false)
     expect(game.refreshedNotice.value).toBe(false)
@@ -350,10 +350,30 @@ describe('showing the room the arrangement ([R30.56])', () => {
     await vi.advanceTimersByTimeAsync(200)
 
     expect(putStagingMock).toHaveBeenCalledTimes(1)
-    expect(putStagingMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]], [])
+    expect(putStagingMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11, 2]], [], [])
     game.select(1)
     await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS * 2)
     expect(putStagingMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the room a switched structure, which alone changes no tile', async () => {
+    vi.useFakeTimers()
+    putStagingMock.mockResolvedValue(undefined)
+    getGameMock.mockResolvedValue(
+      buildGameState({
+        rules: { unit: 'component', min_set_size: 2, max_dismantles: 2, turn_seconds: 90, placement: true },
+        table_structures: ['lr'],
+      }),
+    )
+    const { game } = await mountComposable()
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS * 2)
+    expect(putStagingMock).not.toHaveBeenCalled()
+
+    game.restructure(0, 'tb')
+    await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS + 10)
+
+    expect(putStagingMock).toHaveBeenCalledWith(ROOM, 3, [[10, 11]], [], ['tb'])
+    expect(game.changed.value).toBe(true)
   })
 
   it('shows the room a turn started over, and sends nothing when it is not the viewer’s turn', async () => {
@@ -365,7 +385,7 @@ describe('showing the room the arrangement ([R30.56])', () => {
     await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS + 10)
     game.resetTurn()
     await vi.advanceTimersByTimeAsync(STAGING_DEBOUNCE_MS + 10)
-    expect(putStagingMock).toHaveBeenLastCalledWith(ROOM, 3, [[10, 11]], [])
+    expect(putStagingMock).toHaveBeenLastCalledWith(ROOM, 3, [[10, 11]], [], [])
 
     putStagingMock.mockClear()
     getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))

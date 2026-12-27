@@ -9,6 +9,7 @@ export type GameRulesOut = {
     max_dismantles: (number | null);
     max_dismantles_per_turn?: (number | null);
     min_set_size: number;
+    placement?: boolean;
     turn_seconds: number;
     unit: 'component' | 'character';
 };

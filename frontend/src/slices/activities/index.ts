@@ -18,6 +18,8 @@ export const GameBoard = defineAsyncComponent(() => import('./components/GameBoa
 
 // Realtime state — driven by the conversation WS switch.
 export { useActivitiesStore } from './stores/activities'
+// The host keeps a game's result past its round, since the board closes with it.
+export { useLastGameResult } from './composables/useLastGameResult'
 
 // Plugin SDK for first-party plugin authors.
 export { defineActivityPlugin } from './sdk/defineActivityPlugin'

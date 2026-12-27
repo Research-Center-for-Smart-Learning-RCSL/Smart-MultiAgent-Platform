@@ -87,6 +87,8 @@ Part B depends on a grade-level word list supplied by the research team.
 | Q-19 | How should the rules be shown? | Two short lines, always in view, replacing the facts line, the collapsible help and the always-on penalty warning; the activity tab card drops its rule list; recent moves are folded by default. User choice, 2026-12-27, over a collapsed help and over a single line. | The user asked for less on screen and for rules that are never hidden. |
 | Q-20 | How should the teacher agent be made more visible? | It steps in unasked on a stall (two clock-outs in a row or an empty pile) without repeating itself, and its latest message is pinned on the board. User choice, 2026-12-27, over marking it in the chat and over correcting its player-count explanation. | In the trial the teacher agent was easy to miss and repeated itself twice. |
 | Q-21 | Does this revision need its own dossier? | No: built directly and recorded here as D-9. User choice, 2026-12-27, over a phase 3 dossier. | The change is a revision of this dossier's board and rules after its own trial. |
+| Q-22 | The staging playtest of 2026-12-27 found the teacher agent waits about two minutes before its first word in an empty room. What should change? | The Rummy teacher's wakeup config allows a self-open, so the first arrival is greeted; the platform default is unchanged. User choice, 2026-12-27, over waking it on every human message and over no change. | An on_join wake in a room with no messages fires only for a self-opening agent ([R15.05]), and one student message is below its every-3 threshold. |
+| Q-23 | The same playtest found the board and its summary close about two minutes after a game ends, when the teacher ends the activation. What should change? | The activity tab keeps the last finished game's result until another round starts. User choice, 2026-12-27, over asking the teacher to end later and over no change. | Frontend only; a result is kept only by a client whose board received it, and a page reload loses it. |
 
 ## 4. Current State
 
@@ -501,6 +503,39 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   counted over the last 30 moves, so the teacher agent can see a stall, and it no longer calls hands
   private. The Chinese Rummy agent pack prompts are updated for open hands, the 20-minute round, the
   stall rule and not repeating the previous message.
+- **D-10, corrections from a staging playtest (2026-12-27, Q-22 and Q-23).** Three scripted guest
+  players played one component round in a separate test room on staging, with a turn refused on
+  purpose and three turns in a row left to run out of time. The teacher agent stepped in unasked
+  after the stall with one concrete regrouping direction, the pinned message followed its latest
+  word, the open hands, the round countdown, the rule lines, the folded move log and the read-only
+  staging of the player on turn showed as designed, and the round ended stalled. It found four
+  defects, now corrected. The first rule line said "your turn" to every reader; it now does so only
+  for the player on turn, and others read it about whoever is on turn. The teacher waited two
+  minutes before its first word (Q-22). The board and its summary closed when the teacher ended the
+  activation (Q-23). The teacher praised plays mid-game, repeated a point in its review and called
+  newly placed sets "completed"; its prompt now forbids comment on individual plays while the game
+  runs and any second mention of a set, and ties a description of a turn to the digest's "sets taken
+  apart" wording. [R30.56] is updated for the turn line and the kept result. The playtest did not
+  exercise taking sets apart, the per-turn dismantle preview, word-level reordering or the summary
+  view itself, so AC-9 stays open for a run by people at the word level.
+- **D-11, two D-10 corrections that did not hold (2026-12-27).** A second scripted run on staging,
+  played to its end and followed by a word round the teacher opened itself, showed that two of the
+  D-10 corrections had no effect. The teacher still did not greet the first arrival in an empty
+  room: the `on_join` wake that `allow_self_open` now permits reached the turn engine and was
+  skipped as `no_input`, because arrivals were placed only from the first dated message on, and a
+  room with no messages placed none. A room nobody has written in has nothing before its window, so
+  every recorded arrival is now inside it ([R13.79]). The last game's result still did not appear
+  in the activity tab: the board recorded a finished game only while showing it, and it closes when
+  the activation ends, which is before it reads the finished state whenever the round is ended
+  mid-game. The chatroom host now re-reads the ended round's game once and keeps its summary unless
+  another round has started. A live check of that fix then showed a second cause: anyone other than
+  the room creator had the activity tab only while a round ran, so a student never had a place to
+  read the kept result. The tab now also stays while a finished game is kept, and because the result
+  is read only after the round has gone, the tab is selected again when it arrives. A final live run
+  showed the result to a player whose board was open and to one whose board was closed, and the
+  teacher greeting the first guest about a minute after arrival. The run also confirmed
+  the D-10 prompt corrections: no comment on individual plays mid-game, a single review that said
+  plainly no set was taken apart, and no "completed" wording.
 
 ## 16. Follow-ups
 

@@ -49,6 +49,7 @@ from contexts.activities.domain.game import (
     GameState,
     Lexicon,
     Move,
+    Structure,
     build_turn_payload,
     check_staging,
     draw,
@@ -69,6 +70,7 @@ from contexts.activities.domain.game.errors import (
     GameRosterInvalid,
     GameRuleError,
     LexiconUnavailable,
+    LexiconUnplaced,
 )
 from contexts.activities.domain.models import ActivationStatus, ActivityActivation, ActivityType
 from contexts.activities.infrastructure.game_staging_store import GameStagingStore, StoredStaging
@@ -139,6 +141,10 @@ class GameService:
         """Deal a game for a freshly created activation of a game type."""
         config = parse_game_config(activity_type.game_config)
         lexicon = await self._lexicons.get(config.lexicon)
+        if config.placement and not lexicon.has_structure():
+            raise LexiconUnplaced(
+                f"lexicon pack {config.lexicon!r} records no structures to judge placement by"
+            )
         roster = await self._roster(activation.chatroom_id)
         seed = secrets.randbits(63)
         # With a fixed deal the shuffle is what assigns its racks to people at random.
@@ -242,6 +248,7 @@ class GameService:
         subject_id: uuid.UUID,
         base_version: int,
         table: Sequence[Sequence[int]],
+        structures: Sequence[Structure | None] | None = None,
     ) -> PlayResult:
         """Commit a play, or, when it breaks a rule of the game, record it and end the turn.
 
@@ -255,7 +262,15 @@ class GameService:
         lexicon = await self._lexicons.get(str(stored.config["lexicon"]))
         state, moves = self._advance_clock(stored.state, activation, now())
         try:
-            outcome = play(state, lexicon, seat=seat, base_version=base_version, table=table, now=now())
+            outcome = play(
+                state,
+                lexicon,
+                seat=seat,
+                base_version=base_version,
+                table=table,
+                structures=structures,
+                now=now(),
+            )
         except PENALISED_RULE_ERRORS as refused:
             await self._repo.record_attempt(
                 stored.id,
@@ -265,6 +280,7 @@ class GameService:
                 proposed=table,
                 code=refused.code,
                 set_index=refused.set_index,
+                structures=tuple(structures) if state.rules.placement and structures is not None else (),
             )
             outcome = penalty_draw(state, seat=seat, base_version=base_version, now=now())
             view = await self._commit_turn(
@@ -282,6 +298,7 @@ class GameService:
         base_version: int,
         sets: Sequence[Sequence[int]],
         loose: Sequence[int],
+        structures: Sequence[Structure | None] | None = None,
     ) -> StagingPublished | None:
         """Store what the player on turn is arranging; ``None`` when the store failed,
         so the room is not told to re-read an arrangement that is not there.
@@ -300,7 +317,9 @@ class GameService:
         state = stored.state
         if state.active and self._clock_has_run(state, activation, now()):
             raise GameNotYourTurn
-        check_staging(state, seat=seat, base_version=base_version, sets=sets, loose=loose)
+        check_staging(
+            state, seat=seat, base_version=base_version, sets=sets, loose=loose, structures=structures
+        )
         written = await self._staging.put(
             stored.id,
             StoredStaging(
@@ -308,6 +327,7 @@ class GameService:
                 seat=seat,
                 sets=tuple(tuple(s) for s in sets),
                 loose=tuple(loose),
+                structures=tuple(structures) if state.rules.placement and structures is not None else (),
             ),
             turn_seconds=state.rules.turn_seconds,
         )

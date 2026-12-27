@@ -212,7 +212,10 @@
       "retentionCapped": "How long submissions are kept. The platform policy caps this at {max} days. Leave blank for no limit.",
       "defaultTimeLimit": "Default time limit (minutes)",
       "defaultTimeLimitHelp": "How long a round of this activity runs when the room sets no limit of its own. Leave blank for no default limit.",
-      "defaultTimeLimitInvalid": "Enter a whole number of minutes from 1 to 180, or leave it blank."
+      "defaultTimeLimitInvalid": "Enter a whole number of minutes from 1 to 180, or leave it blank.",
+      "placement": "Component placement",
+      "placementLabel": "Judge each set on the order and shape of its character",
+      "placementHelp": "When on, a set must put its components in the order they are read and say whether they sit left-right or top-bottom, so 召 and 叨 are different sets. A round keeps the setting it started with."
     },
     "countdown": {
       "minutesLeft": "{n} min left",
@@ -373,8 +376,20 @@
       "refusedPassed": "Your turn ended; the pile was empty, so you drew nothing.",
       "rulesTurnComponent": "Your turn: put tiles on the table to make characters (sets may be taken apart and regrouped), or draw one.",
       "rulesTurnWord": "Your turn: put tiles on the table to make words (sets may be taken apart and regrouped), or draw one.",
+      "rulesTurnOtherComponent": "On a turn: the player puts tiles on the table to make characters (sets may be taken apart and regrouped), or draws one.",
+      "rulesTurnOtherWord": "On a turn: the player puts tiles on the table to make words (sets may be taken apart and regrouped), or draws one.",
+      "lastGameTitle": "Last game",
       "rulePenalty": "a broken rule is sent back and costs a drawn tile",
-      "roundLabel": "This round:"
+      "roundLabel": "This round:",
+      "setContentsPlaced": "Set {n}: {faces}, {structure}",
+      "copyTile": "Copy {face}",
+      "copiedTile": "Copied {face}",
+      "structure": "How the components sit",
+      "structureLeftRight": "Left-right",
+      "structureTopBottom": "Top-bottom",
+      "moveUp": "Move {face} up",
+      "moveDown": "Move {face} down",
+      "rulePlacement": "components go in the order and shape of the character, left-right or top-bottom"
     }
   }
 }

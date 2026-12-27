@@ -955,3 +955,48 @@ describe('ActivityTypeForm — cross-scope key collision (AC-1)', () => {
     expect(toastWarningMock).not.toHaveBeenCalled()
   })
 })
+
+describe('ActivityTypeForm — component placement (Chinese Rummy phase 3, AC-6)', () => {
+  const GAME = { unit: 'component', min_set_size: 2, turn_seconds: 180, lexicon: 'components' }
+
+  async function mountEdit(gameConfig: Record<string, unknown> | null) {
+    updateMock.mockResolvedValue({ id: 't1' })
+    const wrapper = await renderView(ActivityTypeForm, {
+      props: { projectId: 'p1', open: true, editType: { ...EDIT_TYPE, game_config: gameConfig } },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  async function submit(wrapper: Awaited<ReturnType<typeof mountEdit>>) {
+    await wrapper.find('form').trigger('submit')
+    await vi.waitFor(() => expect(updateMock).toHaveBeenCalled())
+    return updateMock.mock.calls[0][2]
+  }
+
+  it('offers the switch only on a component game', async () => {
+    expect((await mountEdit(GAME)).find('[data-testid="type-game-placement"]').exists()).toBe(true)
+    expect(
+      (await mountEdit({ ...GAME, unit: 'character' })).find('[data-testid="type-game-placement"]').exists(),
+    ).toBe(false)
+    expect((await mountEdit(null)).find('[data-testid="type-game-placement"]').exists()).toBe(false)
+  })
+
+  it('reads the stored setting', async () => {
+    const box = (await mountEdit({ ...GAME, placement: true })).find(
+      '[data-testid="type-game-placement"] input[type="checkbox"]',
+    )
+    expect((box.element as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('sends the whole game config with the switch flipped, and leaves it alone otherwise', async () => {
+    const wrapper = await mountEdit(GAME)
+    await wrapper.find('[data-testid="type-game-placement"] input[type="checkbox"]').trigger('change')
+    await flushPromises()
+    expect((await submit(wrapper)).game_config).toEqual({ ...GAME, placement: true })
+
+    updateMock.mockReset()
+    const untouched = await mountEdit({ ...GAME, placement: true })
+    expect(await submit(untouched)).not.toHaveProperty('game_config')
+  })
+})

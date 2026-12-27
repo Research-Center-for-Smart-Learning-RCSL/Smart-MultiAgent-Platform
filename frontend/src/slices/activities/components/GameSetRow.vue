@@ -2,11 +2,15 @@
 // One set on the table ([R30.56]): its tiles, what it forms once committed, and the
 // controls for the player arranging it. `forms` is passed only for a set the server
 // has accepted, so a staged set never says whether it is valid before it is sent.
+// In a game that judges placement a pair is drawn in its structure, side by side or
+// stacked, because that shape is what the set forms ([R30.55]).
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/vue/24/outline'
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon } from '@heroicons/vue/24/outline'
 import { SButton } from '@shared/ui'
+import { DEFAULT_STRUCTURE, takesStructure, type Structure } from '../composables/gameStaging'
 import GameTileButton from './GameTileButton.vue'
+import GameTileCopy from './GameTileCopy.vue'
 
 export interface SetTile {
   id: number
@@ -26,8 +30,21 @@ const props = withDefaults(
     reorderable?: boolean
     bad?: boolean
     canAdd?: boolean
+    /** The game judges a component set's order and structure. */
+    placement?: boolean
+    /** The set's structure; used only when `placement` is on and the set is a pair. */
+    structure?: Structure | null
   }>(),
-  { forms: null, selected: () => new Set<number>(), editable: false, reorderable: false, bad: false, canAdd: false },
+  {
+    forms: null,
+    selected: () => new Set<number>(),
+    editable: false,
+    reorderable: false,
+    bad: false,
+    canAdd: false,
+    placement: false,
+    structure: null,
+  },
 )
 
 const emit = defineEmits<{
@@ -35,6 +52,7 @@ const emit = defineEmits<{
   add: []
   takeApart: []
   move: [from: number, to: number]
+  restructure: [structure: Structure]
 }>()
 
 const { t } = useI18n()
@@ -56,9 +74,24 @@ async function move(tileId: number, from: number, to: number, direction: 'left' 
   target?.focus()
 }
 
-const label = computed(() =>
-  t('activities.game.setContents', { n: props.index + 1, faces: props.tiles.map((tile) => tile.face).join(' ') }),
-)
+/** A pair whose structure matters; only a pair has one of the two structures. */
+const placed = computed(() => props.placement && takesStructure(props.tiles.map((tile) => tile.id)))
+const shape = computed<Structure>(() => props.structure ?? DEFAULT_STRUCTURE)
+const stacked = computed(() => placed.value && shape.value === 'tb')
+
+const label = computed(() => {
+  const faces = props.tiles.map((tile) => tile.face).join(' ')
+  if (!placed.value) return t('activities.game.setContents', { n: props.index + 1, faces })
+  const structure = t(shape.value === 'tb' ? 'activities.game.structureTopBottom' : 'activities.game.structureLeftRight')
+  return t('activities.game.setContentsPlaced', { n: props.index + 1, faces, structure })
+})
+
+function earlierLabel(face: string): string {
+  return t(stacked.value ? 'activities.game.moveUp' : 'activities.game.moveLeft', { face })
+}
+function laterLabel(face: string): string {
+  return t(stacked.value ? 'activities.game.moveDown' : 'activities.game.moveRight', { face })
+}
 const formed = computed(() => (props.forms && props.forms.length > 0 ? props.forms.join(' / ') : null))
 </script>
 
@@ -71,7 +104,12 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
     data-testid="game-set"
   >
     <div class="game-set__main">
-      <div class="game-set__tiles">
+      <div
+        class="game-set__tiles"
+        :class="{ 'game-set__tiles--stacked': stacked }"
+        data-testid="game-set-tiles"
+        :data-structure="placed ? shape : undefined"
+      >
         <template v-if="editable">
           <span
             v-for="(tile, position) in tiles"
@@ -84,11 +122,17 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
               size="sm"
               variant="ghost"
               icon-only
-              :aria-label="t('activities.game.moveLeft', { face: tile.face })"
+              :aria-label="earlierLabel(tile.face)"
               data-testid="game-move-left"
               @click="move(tile.id, position, position - 1, 'left')"
             >
+              <ChevronUpIcon
+                v-if="stacked"
+                class="game-set__icon"
+                aria-hidden="true"
+              />
               <ChevronLeftIcon
+                v-else
                 class="game-set__icon"
                 aria-hidden="true"
               />
@@ -100,16 +144,23 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
               :disabled="false"
               @toggle="$emit('toggle', tile.id)"
             />
+            <GameTileCopy :face="tile.face" />
             <SButton
               v-if="reorderable && position < tiles.length - 1"
               size="sm"
               variant="ghost"
               icon-only
-              :aria-label="t('activities.game.moveRight', { face: tile.face })"
+              :aria-label="laterLabel(tile.face)"
               data-testid="game-move-right"
               @click="move(tile.id, position, position + 1, 'right')"
             >
+              <ChevronDownIcon
+                v-if="stacked"
+                class="game-set__icon"
+                aria-hidden="true"
+              />
               <ChevronRightIcon
+                v-else
                 class="game-set__icon"
                 aria-hidden="true"
               />
@@ -120,8 +171,11 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
           <span
             v-for="tile in tiles"
             :key="tile.id"
-            class="game-set__plain-tile"
-          >{{ tile.face }}</span>
+            class="game-set__slot"
+          >
+            <span class="game-set__plain-tile">{{ tile.face }}</span>
+            <GameTileCopy :face="tile.face" />
+          </span>
         </template>
       </div>
       <p
@@ -136,6 +190,32 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
       v-if="editable"
       class="game-set__actions"
     >
+      <div
+        v-if="placed"
+        class="game-set__structure"
+        role="group"
+        :aria-label="t('activities.game.structure')"
+        data-testid="game-structure"
+      >
+        <SButton
+          size="sm"
+          :variant="shape === 'lr' ? 'primary' : 'ghost'"
+          :aria-pressed="shape === 'lr'"
+          data-testid="game-structure-lr"
+          @click="$emit('restructure', 'lr')"
+        >
+          {{ t('activities.game.structureLeftRight') }}
+        </SButton>
+        <SButton
+          size="sm"
+          :variant="shape === 'tb' ? 'primary' : 'ghost'"
+          :aria-pressed="shape === 'tb'"
+          data-testid="game-structure-tb"
+          @click="$emit('restructure', 'tb')"
+        >
+          {{ t('activities.game.structureTopBottom') }}
+        </SButton>
+      </div>
       <SButton
         size="sm"
         :disabled="!canAdd"
@@ -184,9 +264,23 @@ const formed = computed(() => (props.forms && props.forms.length > 0 ? props.for
   align-items: center;
   gap: var(--space-1);
 }
+/* A stacked pair reads top to bottom, as the character is written. */
+.game-set__tiles--stacked {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+.game-set__tiles--stacked .game-set__slot {
+  flex-direction: column;
+}
 .game-set__slot {
   display: inline-flex;
   align-items: center;
+}
+.game-set__structure {
+  display: inline-flex;
+  gap: var(--space-1);
+  padding-right: var(--space-1);
+  border-right: 1px solid var(--color-border);
 }
 .game-set__icon {
   width: 1rem;

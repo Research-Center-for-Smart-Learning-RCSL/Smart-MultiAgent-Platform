@@ -18,6 +18,11 @@ class GameRuleError(ActivitiesError):
         super().__init__(message or self.code)
         self.set_index = set_index
 
+    @property
+    def public_code(self) -> str:
+        """The code the player is answered with, which may say less than ``code``."""
+        return self.code
+
 
 class GameVersionConflict(GameRuleError):
     """The caller acted on a view older than the server's state."""
@@ -75,6 +80,30 @@ class InvalidSet(GameRuleError):
     code = "activities/game-invalid-set"
 
 
+class MisplacedSet(InvalidSet):
+    """The tiles form a character, but only in another order or structure ([R30.55]).
+
+    Recorded under its own code for the research team and answered as an invalid set,
+    so the board never hints that only the placement is wrong.
+    """
+
+    code = "activities/game-set-misplaced"
+
+    @property
+    def public_code(self) -> str:
+        return InvalidSet.code
+
+
+class SetStructureInvalid(GameRuleError):
+    """A proposal names a structure where the game takes none, or omits one it needs.
+
+    The board always sends one per two-tile set when the game judges placement, so
+    this is a malformed request and costs nothing.
+    """
+
+    code = "activities/game-set-structure-invalid"
+
+
 class DismantleLimitExceeded(GameRuleError):
     code = "activities/game-dismantle-limit"
 
@@ -113,6 +142,12 @@ class LexiconUnavailable(ActivitiesError):
     """The word list a game type names cannot be loaded on this server (503)."""
 
     code = "activities/lexicon-unavailable"
+
+
+class LexiconUnplaced(ActivitiesError):
+    """The type judges placement and its lexicon does not record structures (409)."""
+
+    code = "activities/game-lexicon-unplaced"
 
 
 class LexiconInvalid(ActivitiesError):

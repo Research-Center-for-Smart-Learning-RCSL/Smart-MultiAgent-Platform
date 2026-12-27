@@ -44,12 +44,15 @@ import {
   newSetFromSelected,
   returnSelected,
   moveWithinSet,
+  setStructure,
   stage,
   takeApart,
   takenApart,
   toggleSelected,
   toProposal,
+  toStructures,
   type Staging,
+  type Structure,
   type TileUnit,
 } from './gameStaging'
 
@@ -137,6 +140,10 @@ export interface UseGameState {
   addToSet: (index: number) => void
   takeApartSet: (index: number) => void
   moveInSet: (index: number, from: number, to: number) => void
+  /** Switch a staged set between side by side and stacked ([R30.55]). */
+  restructure: (index: number, structure: Structure) => void
+  /** Whether this game judges a component set's order and structure. */
+  placement: ComputedRef<boolean>
   returnToHand: () => void
   resetTurn: () => void
   play: () => Promise<void>
@@ -165,6 +172,16 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     if (toValue(options.activationId) === null) return
     await query.refetch()
   }
+
+  // The board closes when the round's activation ends; the result outlives it.
+  watch(state, (game) => {
+    if (game?.status !== 'finished' || !game.summary) return
+    store.recordFinishedGame(chatroomId(), {
+      activationId: game.activation_id,
+      endReason: game.end_reason,
+      summary: game.summary,
+    })
+  }, { immediate: true })
 
   // ---- re-reads ------------------------------------------------------------
   watch(
@@ -232,6 +249,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     return stage(
       game.table.map((set) => set.map((tile) => tile.id)),
       game.my_rack.map((tile) => tile.id),
+      game.table_structures ?? [],
     )
   }
 
@@ -255,7 +273,13 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
         !ownWrite &&
         before &&
         game &&
-        isChanged(before, game.table.map((set) => set.map((tile) => tile.id)), game.rules.unit)
+        isChanged(
+          before,
+          game.table.map((set) => set.map((tile) => tile.id)),
+          game.rules.unit,
+          !!game.rules.placement,
+          game.table_structures ?? [],
+        )
       ) {
         refreshedNotice.value = true
       }
@@ -277,7 +301,9 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
 
   const minSetSize = computed(() => state.value?.rules.min_set_size ?? 2)
   const unit = computed<TileUnit>(() => state.value?.rules.unit ?? 'component')
+  const placement = computed(() => !!state.value?.rules.placement)
   const serverTable = computed(() => (state.value?.table ?? []).map((set) => set.map((tile) => tile.id)))
+  const serverStructures = computed(() => state.value?.table_structures ?? [])
   const takenApartCount = computed(() =>
     staging.value ? takenApart(staging.value, serverTable.value, unit.value) : 0,
   )
@@ -298,7 +324,11 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   })
   const changed = computed(() => {
     const game = state.value
-    return !!staging.value && !!game && isChanged(staging.value, serverTable.value, unit.value)
+    return (
+      !!staging.value &&
+      !!game &&
+      isChanged(staging.value, serverTable.value, unit.value, placement.value, serverStructures.value)
+    )
   })
   const canPlay = computed(() => canArrange.value && !!staging.value && hint.value === null)
 
@@ -316,6 +346,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   const takeApartSet = (index: number): void => apply((s) => takeApart(s, index))
   const moveInSet = (index: number, from: number, to: number): void =>
     apply((s) => moveWithinSet(s, index, from, to))
+  const restructure = (index: number, structure: Structure): void => apply((s) => setStructure(s, index, structure))
   const returnToHand = (): void => apply(returnSelected)
   function resetTurn(): void {
     if (!canArrange.value) return
@@ -368,7 +399,12 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     const s = staging.value
     if (!canPlay.value || !s) return
     await send(async (game) => {
-      const outcome = await playActivityGame(chatroomId(), game.version, toProposal(s))
+      const outcome = await playActivityGame(
+        chatroomId(),
+        game.version,
+        toProposal(s),
+        toStructures(s, !!game.rules.placement),
+      )
       return { state: outcome.state, rejected: outcome.rejection?.code }
     })
   }
@@ -379,7 +415,8 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
   }
 
   // ---- showing the room the arrangement --------------------------------------
-  const stagingKey = (s: Staging): string => JSON.stringify([s.sets, s.loose])
+  const stagingKey = (s: Staging): string =>
+    JSON.stringify([s.sets, s.loose, toStructures(s, placement.value)])
   // What the room was last shown for this version; a fresh turn shows the table.
   let shownKey: string | null = null
   let shownTurn: string | null = null
@@ -393,7 +430,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
       const turn = `${gameId}:${version}`
       if (shownTurn !== turn) {
         shownTurn = turn
-        shownKey = stagingKey(stage(serverTable.value, []))
+        shownKey = stagingKey(stage(serverTable.value, [], serverStructures.value))
       }
       const key = stagingKey(s)
       if (key === shownKey) return
@@ -404,6 +441,7 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
           version,
           s.sets.map((set) => [...set]),
           [...s.loose],
+          toStructures(s, placement.value),
         ).catch(() => {
           // Shown again with the next change; nothing the player can act on.
           shownKey = null
@@ -478,6 +516,8 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     addToSet,
     takeApartSet,
     moveInSet,
+    restructure,
+    placement,
     returnToHand,
     resetTurn,
     play,

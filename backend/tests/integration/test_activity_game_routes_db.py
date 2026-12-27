@@ -146,9 +146,16 @@ async def _insert_guest(session: AsyncSession, chatroom_id: uuid.UUID, name: str
 
 
 @pytest.fixture
+def room_config() -> dict[str, Any]:
+    """The game type's config; a test class overrides this fixture to play another."""
+    return _CONFIG
+
+
+@pytest.fixture
 async def room(
     sessionmaker: async_sessionmaker[AsyncSession],
     project: tuple[uuid.UUID, uuid.UUID],
+    room_config: dict[str, Any],
 ) -> AsyncIterator[GameRoom]:
     project_id, owner_id = project
     outsider_id = uuid.uuid4()
@@ -176,7 +183,7 @@ async def room(
                 retention_days=None,
                 expose_payload_to_agent=True,
                 echo_includes_content=False,
-                game_config=parse_game_config(_CONFIG).to_dict(),
+                game_config=parse_game_config(room_config).to_dict(),
             )
             activation_id = await ActivationRepository(session).create_active(
                 chatroom_id=chatroom_id, activity_type_id=type_id, started_by_user_id=owner_id
@@ -306,6 +313,119 @@ def _shown_ids(body: dict[str, Any]) -> set[int]:
     return shown
 
 
+class TestPlacedPlay:
+    """Phase 3 over HTTP: a set's order and structure are judged, kept and recorded."""
+
+    @pytest.fixture
+    def room_config(self) -> dict[str, Any]:
+        return {**_CONFIG, "lexicon": "fixture-placed", "placement": True}
+
+    @staticmethod
+    def _option(stored: StoredGame) -> tuple[list[int], str, str]:
+        """Tile ids in reading order, the structure and the character, for the mover."""
+        lexicon = load_lexicon_pack(_FIXTURES, "fixture-placed")
+        state = stored.state
+        rack = list(state.hands[state.seat])
+        options = playable_entries(lexicon, state.rules, [state.tiles[t] for t in rack])
+        assert options, "the seed deals the first seat a playable rack"
+        entry = options[0]
+        assert entry.structure is not None
+        ids: list[int] = []
+        for part in entry.parts:
+            tile = next(
+                t
+                for t in rack
+                if t not in ids and lexicon.canonical(state.tiles[t]) == lexicon.canonical(part)
+            )
+            ids.append(tile)
+        return ids, entry.structure.value, entry.text
+
+    async def test_a_placed_set_is_accepted_and_comes_back_in_its_order_and_structure(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        ids, structure, text = self._option(stored)
+        response = await _call(
+            sessionmaker,
+            room.guest(_mover(stored)),
+            "POST",
+            f"{room.url}/plays",
+            {"base_version": 0, "table": [ids], "structures": [structure]},
+        )
+        assert response.status_code == 200, response.text
+        outcome = response.json()
+        assert outcome["accepted"] is True, outcome["rejection"]
+        body = outcome["state"]
+        assert body["rules"]["placement"] is True
+        assert [[t["id"] for t in s] for s in body["table"]] == [ids]
+        assert body["table_structures"] == [structure]
+        assert body["table_forms"] == [[text]]
+        assert body["recent_moves"][-1]["added"][0]["structure"] == structure
+        after = await _stored(sessionmaker, room)
+        assert after.state.table == (tuple(ids),)
+        assert [s.value for s in after.state.structures if s] == [structure]
+
+    async def test_the_other_structure_is_refused_as_invalid_and_recorded_as_misplaced(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        ids, structure, _ = self._option(stored)
+        wrong = "tb" if structure == "lr" else "lr"
+        response = await _call(
+            sessionmaker,
+            room.guest(_mover(stored)),
+            "POST",
+            f"{room.url}/plays",
+            {"base_version": 0, "table": [ids], "structures": [wrong]},
+        )
+        assert response.status_code == 200, response.text
+        outcome = response.json()
+        assert outcome["accepted"] is False
+        assert outcome["rejection"] == {"code": "activities/game-invalid-set", "set_index": 0}
+        async with sessionmaker() as session:
+            (code, proposed) = (
+                await session.execute(
+                    sa.select(at.activity_game_attempts.c.code, at.activity_game_attempts.c.proposed).where(
+                        at.activity_game_attempts.c.game_id == stored.id
+                    )
+                )
+            ).one()
+        assert code == "activities/game-set-misplaced"
+        assert proposed == [{"tiles": ids, "structure": wrong}]
+
+    @pytest.mark.parametrize("structures", [["in"], "lr", [1]], ids=["unknown", "not-a-list", "number"])
+    async def test_a_malformed_structure_is_a_validation_error(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom, structures: Any
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        ids, _, _ = self._option(stored)
+        response = await _call(
+            sessionmaker,
+            room.guest(_mover(stored)),
+            "POST",
+            f"{room.url}/plays",
+            {"base_version": 0, "table": [ids], "structures": structures},
+        )
+        assert response.status_code == 422
+        assert (await _stored(sessionmaker, room)).state == stored.state
+
+    async def test_a_missing_structure_costs_nothing(
+        self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
+    ) -> None:
+        stored = await _stored(sessionmaker, room)
+        ids, _, _ = self._option(stored)
+        response = await _call(
+            sessionmaker,
+            room.guest(_mover(stored)),
+            "POST",
+            f"{room.url}/plays",
+            {"base_version": 0, "table": [ids]},
+        )
+        assert response.status_code == 422
+        assert response.json()["type"].endswith("activities/game-set-structure-invalid")
+        assert (await _stored(sessionmaker, room)).state == stored.state
+
+
 class TestRead:
     async def test_a_seated_guest_sees_their_own_rack_and_counts_for_the_rest(
         self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
@@ -327,6 +447,7 @@ class TestRead:
             "max_dismantles": None,
             "max_dismantles_per_turn": None,
             "turn_seconds": 60,
+            "placement": False,
         }
         others = {t for i, hand in enumerate(stored.state.hands) if i != 1 for t in hand} | set(
             stored.state.pile
@@ -1124,6 +1245,8 @@ class TestStagingRoute:
                 "seat": stored.state.seat,
                 "sets": [[{"id": tile, "value": stored.state.tiles[tile]}]],
                 "loose": [],
+                # A game that does not judge placement shows no structures.
+                "structures": [],
             }
         hidden = {t for hand in stored.state.hands for t in hand} - {tile}
         assert not _shown_ids((await _call(sessionmaker, room.owner, "GET", room.url)).json()) & hidden
