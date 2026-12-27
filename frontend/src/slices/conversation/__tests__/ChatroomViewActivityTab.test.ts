@@ -96,4 +96,35 @@ describe('ChatroomView right rail', () => {
 
     expect(selected()).toEqual([ACTIVITY_TAB])
   })
+
+  // [R30.56]: the last game's result lives in this tab, and a participant who is
+  // not the room creator had the tab only while a round ran.
+  it('keeps the Activity tab, still selected, while a finished game’s result is kept', async () => {
+    const { selected } = await mount()
+    const store = useActivitiesStore()
+    store.setActivation(ROOM, round('act_1'))
+    await settle()
+    store.recordFinishedGame(ROOM, {
+      activationId: 'act_1',
+      endReason: 'stalled',
+      summary: { turns: 3, plays: 1, draws: 1, passes: 1, automatic: 0, penalties: 0, refused: 0, dismantles_used: 0, tiles_left: 20 },
+    })
+
+    store.clearActivation(ROOM, 'act_1')
+    await settle()
+
+    expect(selected()).toEqual([ACTIVITY_TAB])
+  })
+
+  it('drops the Activity tab when a round ends with nothing kept', async () => {
+    const { tab } = await mount()
+    const store = useActivitiesStore()
+    store.setActivation(ROOM, round('act_1'))
+    await settle()
+
+    store.clearActivation(ROOM, 'act_1')
+    await settle()
+
+    expect(tab(ACTIVITY_TAB)).toBeUndefined()
+  })
 })

@@ -936,8 +936,12 @@ const observations = useObservations(chatroomId, {
 // current roster). Everyone else keeps the plain presence panel (and never
 // learns an observer exists beyond the neutral disclosure chip).
 const showObserverTab = computed(() => observations.hasObserverSurface.value)
+// A kept game result ([R30.56]) is read in this tab, so it outlives the round.
 const showActivityTab = computed(
-  () => observations.isCreator.value || !!activitiesStore.getActivation(chatroomId),
+  () =>
+    observations.isCreator.value
+    || !!activitiesStore.getActivation(chatroomId)
+    || !!activitiesStore.getFinishedGame(chatroomId),
 )
 const showRailTabs = computed(() => showObserverTab.value || showActivityTab.value)
 // Search, agents and people/observer are one mutually exclusive group wherever
