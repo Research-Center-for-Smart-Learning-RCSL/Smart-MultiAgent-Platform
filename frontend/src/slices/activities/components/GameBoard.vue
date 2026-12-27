@@ -680,7 +680,7 @@ function tileLabel(id: number): string {
 }
 .game-board__rules {
   font-size: var(--font-size-sm);
-  color: var(--color-text);
+  color: var(--color-fg);
 }
 .game-board__rules p {
   margin: 0;
