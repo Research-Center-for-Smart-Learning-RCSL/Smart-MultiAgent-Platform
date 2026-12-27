@@ -390,6 +390,7 @@
       :chatroom-id="chatroomId"
       :activation-id="activeActivationId"
       :participant-names="seatNames"
+      :teacher-tip="teacherTip"
       @close="gameSplit.close()"
     />
     <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
@@ -414,6 +415,7 @@
         :chatroom-id="chatroomId"
         :activation-id="activeActivationId"
         :participant-names="seatNames"
+        :teacher-tip="teacherTip"
         :show-header="false"
       />
     </SDrawer>
@@ -549,6 +551,7 @@ import {
   refreshAccessToken,
 } from '@shared/transport'
 import { useGuestSessionStore } from '../stores/guestSession'
+import { latestAgentWord } from '../utils/latestAgentWord'
 import { readGuestHint, writeGuestHint } from '../utils/guestHint'
 import { useChatroomSocket } from '../composables/useChatroomSocket'
 import { useDraftReporting } from '../composables/useDraftReporting'
@@ -1545,6 +1548,17 @@ const activeActivationId = computed(() => activitiesStore.getActivation(chatroom
 
 // Seats name participants by id; a seat may be a person or an agent.
 const seatNames = computed<Record<string, string>>(() => ({ ...agentNames.value, ...userNames.value }))
+
+// The board pins the latest word of the agent that started the round, so players
+// hear the teacher without leaving the board. The starting agent is on the
+// activation every reader already has; no classroom role is disclosed.
+const teacherTip = computed(() => {
+  const activation = activitiesStore.getActivation(chatroomId)
+  const agentId = activation?.startedByAgentId
+  const text = latestAgentWord(messages.value, agentId)
+  if (!agentId || text === null) return null
+  return { name: agentNames.value[agentId] ?? activation?.startedByAgentName ?? '', text }
+})
 
 function openGameBoard(): void {
   canvasSplit.close()

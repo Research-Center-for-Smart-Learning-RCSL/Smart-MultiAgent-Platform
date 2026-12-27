@@ -522,11 +522,11 @@ onBeforeUnmount(() => {
         </template>
       </template>
 
-      <!-- A game round: the rules and the way into the board. No worksheet and no
-           "I am finished" toggle, since a game is not answered by submitting. -->
+      <!-- A game round: the way into the board, which states the rules itself. No
+           worksheet and no "I am finished" toggle, since a game is not answered by
+           submitting. -->
       <GameStatusCard
         v-else-if="activeType && gameRules"
-        :rules="gameRules"
         @open="emit('openBoard')"
       />
 

@@ -11,6 +11,7 @@ import { i18n } from '@shared/i18n'
 import { buildGameState, renderView } from '../../../../tests/utils'
 import en from '../locales/en.json'
 import GameBoard from '../components/GameBoard.vue'
+import { useActivitiesStore } from '../stores/activities'
 
 const getGameMock = vi.hoisted(() => vi.fn())
 const playMock = vi.hoisted(() => vi.fn())
@@ -75,23 +76,76 @@ describe('what a seated player sees', () => {
     expect(w.get('[data-testid="game-turn"]').text()).toBe('Your turn')
     expect(w.findAll('[data-testid="game-set"]')).toHaveLength(1)
     expect(w.get('[data-testid="game-rack"]').findAll('button.game-tile')).toHaveLength(4)
-    expect(w.text()).toContain('Pile: 5')
-    expect(w.text()).toContain('Sets taken apart: 0 of 2')
-    expect(w.text()).toContain('A set needs at least 2 tiles')
-    expect(w.text()).toContain('Tiles are character parts')
+    expect(w.get('[data-testid="game-pile"]').text()).toBe('Pile: 5')
+    // Always in view, never behind a disclosure.
+    const rules = w.get('[data-testid="game-rules"]')
+    expect(rules.element.closest('details')).toBeNull()
+    expect(rules.text()).toContain('make characters')
+    expect(rules.text()).toContain('A set needs at least 2 tiles')
+    // A game-wide limit is a running count, not only a cap.
+    expect(rules.text()).toContain('at most 2 sets taken apart in the game (0 so far)')
+    expect(rules.text()).toContain('a broken rule is sent back and costs a drawn tile')
+    expect(rules.text()).toContain('90 seconds a turn')
   })
 
-  it('names everyone by their display name, with a count and never their tiles', async () => {
+  it('names everyone and shows every other hand, open to the room ([R30.52])', async () => {
     const w = await mountBoard()
 
-    const seats = w.findAll('.game-board__seat').map((s) => s.text())
-    expect(seats).toEqual(['Amy: 6 left', 'Bob (you): 4 left', 'Cat: 7 left'])
+    const names = w.findAll('.game-board__seat-name').map((s) => s.text())
+    expect(names).toEqual(['Amy: 6 left', 'Bob (you): 4 left', 'Cat: 7 left'])
+    const hands = w.findAll('[data-testid="game-seat"]').map((seat) =>
+      seat.findAll('.game-board__mini-tile').map((t) => t.text()).join(''),
+    )
+    // The viewer's own tiles are the rack below, not repeated in their chip.
+    expect(hands).toEqual(['口女子氵艹田', '', '火金水土禾言糸'])
+  })
+
+  it('shows a watcher every hand, theirs being none', async () => {
+    getGameMock.mockResolvedValue(buildGameState({ my_seat: null, my_rack: null }))
+    const w = await mountBoard()
+    expect(w.findAll('[data-testid="game-seat-tiles"]')).toHaveLength(3)
   })
 
   it('falls back to a numbered player for someone it has no name for', async () => {
     const w = await mountBoard({ participantNames: {} })
 
-    expect(w.findAll('.game-board__seat').map((s) => s.text())).toContain('Player 1: 6 left')
+    expect(w.findAll('.game-board__seat-name').map((s) => s.text())).toContain('Player 1: 6 left')
+  })
+
+  it('counts down the round beside the turn clock when the round has a deadline', async () => {
+    const w = await mountBoard()
+    expect(w.find('[data-testid="game-round-clock"]').exists()).toBe(false)
+
+    useActivitiesStore().setActivation(ROOM, {
+      id: 'act_1',
+      activityTypeId: 't1',
+      startedByUserId: null,
+      deadlineAt: new Date(Date.now() + 12 * 60_000 - 1000).toISOString(),
+    })
+    await flushPromises()
+    expect(w.get('[data-testid="game-round-clock"]').text()).toContain('12')
+
+    // Another round's deadline is not this board's.
+    useActivitiesStore().setActivation(ROOM, {
+      id: 'act_other',
+      activityTypeId: 't1',
+      startedByUserId: null,
+      deadlineAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    })
+    await flushPromises()
+    expect(w.find('[data-testid="game-round-clock"]').exists()).toBe(false)
+  })
+
+  it('pins the leading agent\'s latest word while the game runs', async () => {
+    const w = await mountBoard({ teacherTip: { name: 'TA', text: 'Try taking 林 apart.' } })
+    const tip = w.get('[data-testid="game-teacher-tip"]')
+    expect(tip.text()).toContain('TA')
+    expect(tip.text()).toContain('Try taking 林 apart.')
+  })
+
+  it('keeps the recent moves folded until asked for', async () => {
+    const w = await mountBoard()
+    expect((w.get('[data-testid="game-log"]').element as HTMLDetailsElement).open).toBe(false)
   })
 
   it('says whose turn it is when it is not theirs', async () => {
@@ -388,7 +442,7 @@ describe('phase 2 board parts ([R30.56])', () => {
     ])
   })
 
-  it('shows the summary of a finished game and the help in any game', async () => {
+  it('shows the summary of a finished game and no pinned tip once it is over', async () => {
     getGameMock.mockResolvedValue(
       buildGameState({
         status: 'finished',
@@ -396,10 +450,10 @@ describe('phase 2 board parts ([R30.56])', () => {
         summary: { turns: 9, plays: 3, draws: 4, passes: 1, automatic: 2, penalties: 1, refused: 1, dismantles_used: 2, tiles_left: 5 },
       }),
     )
-    const w = await mountBoard()
+    const w = await mountBoard({ teacherTip: { name: 'TA', text: 'Well played.' } })
     expect(w.get('[data-testid="game-summary-penalties"]').text()).toBe('1')
     expect(w.get('[data-testid="game-summary-tilesLeft"]').text()).toBe('5')
-    expect(w.get('[data-testid="game-help"]').text()).toContain('your turn ends and you draw a tile')
+    expect(w.find('[data-testid="game-teacher-tip"]').exists()).toBe(false)
   })
 
   it('shows the arrangement of the player on turn read only, with no verdict on it', async () => {
@@ -414,9 +468,8 @@ describe('phase 2 board parts ([R30.56])', () => {
     expect(staged.find('[data-testid="game-set-forms"]').exists()).toBe(false)
   })
 
-  it('warns that a broken rule costs the turn, and says so when it did', async () => {
+  it('says so when a broken rule cost the turn', async () => {
     const w = await mountBoard()
-    expect(w.get('[data-testid="game-penalty-warning"]').text()).toContain('you draw a tile instead')
     playMock.mockResolvedValue({
       accepted: false,
       rejection: { code: 'activities/game-invalid-set', set_index: 0 },

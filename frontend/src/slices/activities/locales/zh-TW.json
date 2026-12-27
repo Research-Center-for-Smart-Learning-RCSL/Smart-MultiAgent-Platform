@@ -277,13 +277,9 @@
       "timeUp": "時間到",
       "pile": "牌堆：{count}",
       "pileEmpty": "牌堆已空",
-      "dismantlesLimited": "已拆開的組合：{used} / {max}",
-      "dismantlesUnlimited": "已拆開的組合：{used}",
-      "ruleMinSet": "每組至少要有 {n} 張",
+      "ruleMinSet": "每組至少 {n} 張",
       "ruleTurnSeconds": "每回合 {seconds} 秒",
-      "ruleDismantleLimit": "最多可拆開 {max} 組",
-      "unitComponent": "牌是字的部件",
-      "unitCharacter": "牌是單字",
+      "ruleDismantleLimit": "全場最多拆 {max} 組（已拆 {used}）",
       "players": "玩家",
       "seatCount": "{name}：剩 {count} 張",
       "playerFallback": "玩家 {n}",
@@ -340,10 +336,9 @@
       "moveLeft": "把 {face} 往左移",
       "moveRight": "把 {face} 往右移",
       "takenApartThisTurn": "這一回合已拆開：{used} / {max} 組",
-      "penaltyWarning": "出牌不符規則時，這一回合會結束，牌堆還有牌的話改為抽一張牌。",
       "othersStaging": "{name} 正在排列（尚未出牌）",
       "othersLoose": "從桌面拆下的牌：",
-      "ruleDismantlePerTurn": "每一回合最多可拆開 {max} 組",
+      "ruleDismantlePerTurn": "每回合最多拆 {max} 組",
       "refused": {
         "invalidSet": "你出的牌中有一組不是正確的詞語。",
         "setTooSmall": "你出的牌中有一組牌太少。",
@@ -374,17 +369,12 @@
         "dismantlesUsed": "拆開的組合",
         "tilesLeft": "手上剩下的牌"
       },
-      "help": {
-        "title": "怎麼玩",
-        "goal": "大家合作，把每個人手上的牌都放到共用的桌面上。",
-        "setComponent": "一組是能合成一個真實漢字的部件。",
-        "setWord": "一組是依順序能讀成一個真實詞語的字。",
-        "turn": "輪到你時，至少放一張自己的牌到桌面上，或是抽一張牌。",
-        "rearrange": "你可以拆開桌面上的組合再重組，但桌面上的牌都必須留在桌面上。",
-        "penalty": "出牌不符規則時，這一回合會結束，牌堆還有牌的話改為抽一張牌。"
-      },
       "refusedDrew": "這一回合結束，你抽了一張牌。",
-      "refusedPassed": "這一回合結束；牌堆已經空了，所以沒有抽牌。"
+      "refusedPassed": "這一回合結束；牌堆已經空了，所以沒有抽牌。",
+      "rulesTurnComponent": "輪到你：把手牌放上桌組成字（可拆開重組），或抽一張。",
+      "rulesTurnWord": "輪到你：把手牌放上桌組成詞（可拆開重組），或抽一張。",
+      "rulePenalty": "出錯會退回並罰抽",
+      "roundLabel": "本局"
     }
   }
 }

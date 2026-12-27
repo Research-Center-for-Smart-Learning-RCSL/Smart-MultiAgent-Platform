@@ -128,10 +128,12 @@ export function buildGroupProposal(
 }
 
 /** A game as one seated viewer reads it ([R30.52]): seat 1 of 3, holding tiles 1 to 4,
- *  with the first turn theirs and a set already on the table. Typed on the wire shape
+ *  with the first turn theirs and a set already on the table. Hands are open to the
+ *  room, so every seat carries its tiles. Typed on the wire shape
  *  so a field the board reads cannot silently drift out of the fixture. */
 export function buildGameState(overrides: Partial<GameStateOut> = {}): GameStateOut {
   const tile = (id: number, value: string) => ({ id, value })
+  const hand = (first: number, faces: string) => [...faces].map((face, i) => tile(first + i, face))
   return {
     game_id: 'g_1',
     activation_id: 'act_1',
@@ -146,9 +148,9 @@ export function buildGameState(overrides: Partial<GameStateOut> = {}): GameState
     dismantles_used: 0,
     table: [[tile(10, '木'), tile(11, '木')]],
     seats: [
-      { seat: 0, subject_id: 'u_amy', is_guest: false, rack_count: 6 },
-      { seat: 1, subject_id: 'u_bob', is_guest: false, rack_count: 4 },
-      { seat: 2, subject_id: 'g_cat', is_guest: true, rack_count: 7 },
+      { seat: 0, subject_id: 'u_amy', is_guest: false, rack_count: 6, tiles: hand(20, '口女子氵艹田') },
+      { seat: 1, subject_id: 'u_bob', is_guest: false, rack_count: 4, tiles: hand(1, '亻木日月') },
+      { seat: 2, subject_id: 'g_cat', is_guest: true, rack_count: 7, tiles: hand(30, '火金水土禾言糸') },
     ],
     my_seat: 1,
     my_rack: [tile(1, '亻'), tile(2, '木'), tile(3, '日'), tile(4, '月')],

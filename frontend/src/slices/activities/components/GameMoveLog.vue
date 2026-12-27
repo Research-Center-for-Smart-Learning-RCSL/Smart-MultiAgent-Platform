@@ -37,13 +37,14 @@ function line(move: MoveOut): string {
 </script>
 
 <template>
-  <section
+  <!-- Closed by default: the board above already shows the table as it is. -->
+  <details
     class="game-log"
     data-testid="game-log"
   >
-    <h3 class="game-log__title">
+    <summary class="game-log__title">
       {{ t('activities.game.log.title') }}
-    </h3>
+    </summary>
     <p
       v-if="moves.length === 0"
       class="game-log__empty"
@@ -65,7 +66,7 @@ function line(move: MoveOut): string {
         {{ line(move) }}
       </li>
     </ol>
-  </section>
+  </details>
 </template>
 
 <style scoped>
@@ -76,6 +77,7 @@ function line(move: MoveOut): string {
 }
 .game-log__title {
   margin: 0;
+  cursor: pointer;
   font-size: var(--font-size-sm);
   font-weight: var(--weight-semibold);
   color: var(--color-muted);
