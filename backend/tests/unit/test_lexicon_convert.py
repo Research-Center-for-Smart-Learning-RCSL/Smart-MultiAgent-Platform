@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 
 from contexts.activities.domain.game.deck import generate_deal, partition_exists
 from contexts.activities.domain.game.errors import LexiconInvalid
-from contexts.activities.domain.game.model import Rules, TileUnit
+from contexts.activities.domain.game.model import Rules, Structure, TileUnit
 from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack, parse_lexicon_pack
 from smap.lexicon import build
 from smap.lexicon.__main__ import app
@@ -28,8 +28,15 @@ COMMON_HEADER = "char\tlevel\tcns_code\n"
 FREQ_HEADER = "token\tfreq\n"
 
 
-def _pair(text: str, a: str, b: str) -> dict[str, str]:
-    return {build.PAIR_TEXT: text, build.PAIR_PART_A: a, build.PAIR_PART_B: b}
+def _pair(text: str, a: str, b: str, structure: str = "左右", ids: str | None = None) -> dict[str, str]:
+    operator = "⿰" if structure == "左右" else "⿱"
+    return {
+        build.PAIR_TEXT: text,
+        build.PAIR_PART_A: a,
+        build.PAIR_PART_B: b,
+        build.PAIR_STRUCTURE: structure,
+        build.PAIR_IDS: ids if ids is not None else f"{operator}{a}{b}",
+    }
 
 
 def _variant(kind: str, group: str, part: str) -> dict[str, str]:
@@ -50,9 +57,29 @@ class TestComponentEntries:
         rows = [_pair("林", "木", "木"), _pair("休", "亻", "木"), _pair("休", "亻", "木")]
 
         assert build.component_entries(rows) == [
-            {"text": "休", "parts": ["亻", "木"]},
-            {"text": "林", "parts": ["木", "木"]},
+            {"text": "休", "parts": ["亻", "木"], "structure": "lr"},
+            {"text": "林", "parts": ["木", "木"], "structure": "lr"},
         ]
+
+    def test_each_entry_keeps_the_table_order_and_names_its_structure(self) -> None:
+        rows = [_pair("召", "刀", "口", "上下"), _pair("叨", "口", "刀")]
+
+        assert build.component_entries(rows) == [
+            {"text": "叨", "parts": ["口", "刀"], "structure": "lr"},
+            {"text": "召", "parts": ["刀", "口"], "structure": "tb"},
+        ]
+
+    def test_a_structure_the_ids_contradicts_is_refused(self) -> None:
+        with pytest.raises(build.ConversionError, match="召"):
+            build.component_entries([_pair("召", "刀", "口", "上下", ids="⿰刀口")])
+
+    def test_a_structure_other_than_left_right_or_top_bottom_is_refused(self) -> None:
+        with pytest.raises(build.ConversionError, match="包圍"):
+            build.component_entries([_pair("回", "囗", "口", "包圍", ids="⿴囗口")])
+
+    def test_a_character_listed_twice_with_different_parts_is_refused(self) -> None:
+        with pytest.raises(build.ConversionError, match="休"):
+            build.component_entries([_pair("休", "亻", "木"), _pair("休", "人", "木")])
 
     def test_a_row_without_both_parts_is_skipped(self) -> None:
         assert build.component_entries([_pair("不", "一", ""), _pair("之", "", "丶")]) == []
@@ -336,13 +363,28 @@ class TestComponentsCommand:
         assert lexicon.forms(TileUnit.COMPONENT, ["人", "木"]) == ("休",)
         assert lexicon.forms(TileUnit.COMPONENT, ["木", "木"]) == ("林",)
 
+    def test_writes_each_structure_so_a_placed_lookup_tells_order_and_shape_apart(
+        self, tmp_path: Path
+    ) -> None:
+        args = self._inputs(tmp_path, "召,上下,刀,口,⿱刀口,5\n叨,左右,口,刀,⿰口刀,5\n")
+
+        result = runner.invoke(app, args)
+
+        assert result.exit_code == 0, result.output
+        lexicon = load_lexicon_pack(tmp_path / "packs", "components")
+        assert lexicon.has_structure()
+        assert lexicon.placed_forms(["刀", "口"], Structure.TOP_BOTTOM) == ("召",)
+        assert lexicon.placed_forms(["口", "刀"], Structure.LEFT_RIGHT) == ("叨",)
+        assert lexicon.placed_forms(["口", "刀"], Structure.TOP_BOTTOM) == ()
+        assert lexicon.forms(TileUnit.COMPONENT, ["口", "刀"]) == ("叨", "召")
+
     def test_a_pack_the_server_would_refuse_is_never_written(self, tmp_path: Path) -> None:
         packs = tmp_path / "packs"
         good = self._inputs(tmp_path, "休,左右,亻,木,⿰亻木,6\n")
         assert runner.invoke(app, good).exit_code == 0
         before = (packs / "components.json").read_bytes()
 
-        bad = self._inputs(tmp_path, "休,左右,過長的部件字,木,x,6\n")
+        bad = self._inputs(tmp_path, "休,左右,過長的部件字,木,⿰過長的部件字木,6\n")
         result = runner.invoke(app, bad)
 
         assert result.exit_code != 0

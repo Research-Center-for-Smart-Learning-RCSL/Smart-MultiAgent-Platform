@@ -27,6 +27,16 @@ class TileUnit(StrEnum):
     CHARACTER = "character"
 
 
+class Structure(StrEnum):
+    """How the two components of a character are arranged: side by side or stacked.
+
+    The first component is the left or the top one, as in the research pair table.
+    """
+
+    LEFT_RIGHT = "lr"
+    TOP_BOTTOM = "tb"
+
+
 class GameStatus(StrEnum):
     ACTIVE = "active"
     FINISHED = "finished"

@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from contexts.activities.domain.game.config import LEXICON_KEY
 from contexts.activities.domain.game.errors import LexiconInvalid
 from contexts.activities.domain.game.lexicon import LexiconEntry, PackLexicon
-from contexts.activities.domain.game.model import MAX_SET_SIZE, TileUnit
+from contexts.activities.domain.game.model import MAX_SET_SIZE, Structure, TileUnit
 
 MAX_PACK_BYTES = 32 * 1024 * 1024
 MAX_ENTRIES = 500_000
@@ -30,12 +30,14 @@ class _Entry(BaseModel):
 
     text: Annotated[str, StringConstraints(min_length=1, max_length=16)]
     parts: list[_Tile] | None = Field(default=None, max_length=MAX_SET_SIZE)
+    structure: Structure | None = None
 
 
 class _Pack(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    format: Literal[1]
+    # Format 2 adds a component entry's structure; a format 1 pack still loads.
+    format: Literal[1, 2]
     version: Annotated[str, StringConstraints(min_length=1, max_length=64)]
     equivalents: list[list[_Tile]] = Field(default_factory=list, max_length=10_000)
     component: list[_Entry] = Field(default_factory=list, max_length=MAX_ENTRIES)
@@ -68,6 +70,10 @@ def parse_lexicon_pack(raw: object) -> PackLexicon:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         raise LexiconInvalid(f"malformed lexicon pack at {where}: {first['msg']}") from exc
+    if pack.format < 2 and any(e.structure is not None for e in pack.component):
+        raise LexiconInvalid("a format 1 lexicon pack cannot record structures")
+    if any(e.structure is not None for e in pack.character):
+        raise LexiconInvalid("only a component entry can record a structure")
     component = [_component_entry(e) for e in pack.component]
     character = [LexiconEntry(text=e.text, parts=tuple(e.parts or e.text)) for e in pack.character]
     return PackLexicon(
@@ -80,4 +86,4 @@ def parse_lexicon_pack(raw: object) -> PackLexicon:
 def _component_entry(entry: _Entry) -> LexiconEntry:
     if not entry.parts:
         raise LexiconInvalid(f"component entry {entry.text!r} must list its parts")
-    return LexiconEntry(text=entry.text, parts=tuple(entry.parts))
+    return LexiconEntry(text=entry.text, parts=tuple(entry.parts), structure=entry.structure)

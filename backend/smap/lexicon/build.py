@@ -15,6 +15,12 @@ from collections.abc import Collection, Iterable, Mapping
 PAIR_TEXT = "答案字"
 PAIR_PART_A = "部件A(左或上)"
 PAIR_PART_B = "部件B(右或下)"
+PAIR_STRUCTURE = "結構"
+PAIR_IDS = "IDS(台灣字形優先)"
+
+# The pair table names each character's structure twice, in words and as the operator
+# that opens its IDS; a row where they disagree is an error in the table, not a choice.
+STRUCTURES = {"左右": ("lr", "⿰"), "上下": ("tb", "⿱")}
 
 VARIANT_TYPE = "組別類型"
 VARIANT_GROUP = "組名"
@@ -48,14 +54,33 @@ def _require(row: Mapping[str, str], column: str) -> str:
 
 
 def component_entries(pair_rows: Iterable[Mapping[str, str]]) -> list[dict[str, object]]:
-    """One entry per two-component character, in a stable order."""
-    unique: set[tuple[str, str, str]] = set()
+    """One entry per two-component character with its structure, in a stable order.
+
+    The parts stay in the table's order, left or top first, which is the reading order
+    a game that judges placement checks ([R30.55]).
+    """
+    unique: set[tuple[str, str, str, str]] = set()
     for row in pair_rows:
         text = _require(row, PAIR_TEXT)
         part_a, part_b = _require(row, PAIR_PART_A), _require(row, PAIR_PART_B)
         if text and part_a and part_b:
-            unique.add((text, part_a, part_b))
-    return [{"text": text, "parts": [a, b]} for text, a, b in sorted(unique)]
+            unique.add((text, part_a, part_b, _structure(row, text)))
+    texts = [text for text, *_ in unique]
+    if len(texts) != len(set(texts)):
+        twice = sorted({t for t in texts if texts.count(t) > 1})
+        raise ConversionError(f"characters listed with different components or structures: {twice}")
+    return [{"text": text, "parts": [a, b], "structure": s} for text, a, b, s in sorted(unique)]
+
+
+def _structure(row: Mapping[str, str], text: str) -> str:
+    named = _require(row, PAIR_STRUCTURE)
+    if named not in STRUCTURES:
+        raise ConversionError(f"{text!r} has structure {named!r}, not one of {sorted(STRUCTURES)}")
+    code, operator = STRUCTURES[named]
+    ids = _require(row, PAIR_IDS)
+    if not ids.startswith(operator):
+        raise ConversionError(f"{text!r} is {named} but its IDS {ids!r} does not start with {operator}")
+    return code
 
 
 def named_groups(
@@ -149,12 +174,16 @@ def make_pack(
 ) -> dict[str, object]:
     """Assemble a pack whose version names its content, so a replaced pack that holds
     different entries is a different version in every game's record."""
+    components = component or []
     body = {
         "equivalents": equivalents or [],
-        "component": component or [],
+        "component": components,
         "character": character or [],
     }
     digest = hashlib.sha256(
         json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:12]
-    return {"format": 1, "version": f"{kind}-{digest}", **body}
+    # Format 2 only when an entry records a structure, so a pack without one keeps the
+    # format, and therefore the version, every deal set verified against it names.
+    placed = any("structure" in entry for entry in components)
+    return {"format": 2 if placed else 1, "version": f"{kind}-{digest}", **body}

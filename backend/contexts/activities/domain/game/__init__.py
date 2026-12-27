@@ -25,6 +25,7 @@ from contexts.activities.domain.game.model import (
     MoveKind,
     Outcome,
     Rules,
+    Structure,
     TileUnit,
 )
 from contexts.activities.domain.game.turn_payload import (
@@ -55,6 +56,7 @@ __all__ = [
     "Outcome",
     "PackLexicon",
     "Rules",
+    "Structure",
     "TileUnit",
     "assert_game_type_shape",
     "build_turn_payload",
