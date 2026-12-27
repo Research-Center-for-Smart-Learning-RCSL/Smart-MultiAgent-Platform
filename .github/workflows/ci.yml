@@ -782,6 +782,10 @@ jobs:
       # check, but the signature covers those exact bytes, so a crafted header only
       # confuses itself and is then refused; the claims and the Redis mirror are parsed
       # only from what SMAP itself wrote. Drop these ignores once orjson ships a fix.
+      # CVE-2026-137940 (pillow 13.0.0, the latest) has no fixed release: ImageMath's
+      # integer divide and modulo trap on INT32_MIN by -1. Pillow arrives only through
+      # WeasyPrint (requirements.lock), and nothing in SMAP or WeasyPrint calls
+      # ImageMath, so the crash path is unreachable. Drop this ignore once Pillow ships a fix.
       - name: "pip-audit (backend)"
         working-directory: backend
         run: >-
@@ -792,6 +796,7 @@ jobs:
           --ignore-vuln PYSEC-2026-4404
           --ignore-vuln PYSEC-2026-4405
           --ignore-vuln PYSEC-2026-4406
+          --ignore-vuln CVE-2026-137940
       # The step above audits the environment resolved from pyproject.toml, which
       # is not what ships: the runtime image installs from requirements.lock and
       # nothing else (backend/Dockerfile:18-19). A fresh resolve takes the newest
@@ -811,6 +816,7 @@ jobs:
           --ignore-vuln PYSEC-2026-4404
           --ignore-vuln PYSEC-2026-4405
           --ignore-vuln PYSEC-2026-4406
+          --ignore-vuln CVE-2026-137940
       - uses: ./.github/actions/setup-frontend
         with:
           pnpm-version: ${{ env.PNPM_VERSION }}
