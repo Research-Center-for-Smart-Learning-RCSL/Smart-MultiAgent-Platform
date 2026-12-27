@@ -999,6 +999,14 @@ watch(
   },
   { immediate: true },
 )
+// The ended round's result is read after the round has gone, so the tab vanishes for
+// that moment and the selection falls back to People; bring both back together.
+watch(
+  () => activitiesStore.getFinishedGame(chatroomId)?.activationId,
+  (activationId) => {
+    if (activationId && !activitiesStore.getActivation(chatroomId)) railTab.value = 'activity'
+  },
+)
 // W-3 (B.3/B.8): the panel is only actually visible when the Observer tab is
 // selected AND its container is on screen — the desktop rail is always shown,
 // but on mobile/tablet the tab lives inside the people drawer. Tracking railTab
