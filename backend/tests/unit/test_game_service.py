@@ -21,10 +21,13 @@ import pytest
 from contexts.activities.application import game_service as gs
 from contexts.activities.application.game_service import GameService
 from contexts.activities.domain.game import (
+    Deal,
     EndReason,
     GameStatus,
+    LexiconEntry,
     MoveKind,
     PackLexicon,
+    Structure,
     TileUnit,
     generate_deal,
     parse_game_config,
@@ -42,6 +45,7 @@ from contexts.activities.domain.game.errors import (
     GameVersionConflict,
     LexiconUnavailable,
     LexiconUnplaced,
+    MisplacedSet,
     SetTooSmall,
     TileNotInRack,
 )
@@ -181,6 +185,8 @@ class _Repo:
                 placed=m.placed,
                 created_at=_T0,
                 penalty=m.penalty,
+                added_structures=m.added_structures,
+                removed_structures=m.removed_structures,
             )
             for n, m in self.moves[-limit:]
         ]
@@ -943,6 +949,86 @@ class TestStaging:
             await world.service.draw(chatroom_id=_CHATROOM, subject_id=_mover(world), base_version=0)
             view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
         assert view.staging is None
+
+
+_LR, _TB = Structure.LEFT_RIGHT, Structure.TOP_BOTTOM
+
+
+class TestPlacement:
+    """Phase 3: a game that judges placement keeps each set's order and structure."""
+
+    _LEXICON = PackLexicon(
+        version="placed-1",
+        entries={
+            TileUnit.COMPONENT: [
+                LexiconEntry("召", ("刀", "口"), _TB),
+                LexiconEntry("叨", ("口", "刀"), _LR),
+                LexiconEntry("林", ("木", "木"), _LR),
+            ]
+        },
+    )
+
+    async def _world(self) -> tuple[_World, uuid.UUID]:
+        world = _World(_people(3), self._LEXICON, _activation())
+        world.types.activity_type = _game_type(placement=True)
+        # A known deal, so the play is not at the mercy of the generator.
+        deal = Deal(tiles=("刀", "口", "木", "木", "刀", "口"), hands=((0, 1), (2, 3), (4, 5)), pile=())
+        with (
+            patch(_AUDIT, new=AsyncMock()),
+            patch.object(gs, "now", return_value=_T0),
+            patch.object(gs, "generate_deal", return_value=deal),
+        ):
+            await world.service.start_for_activation(
+                activation=world.activation, activity_type=_game_type(placement=True)
+            )
+        game = world.repo.game
+        assert game is not None
+        assert game.state.rules.placement
+        return world, game.seats[0].subject_id
+
+    async def test_a_placed_play_keeps_its_order_and_structure_in_the_view(self) -> None:
+        world, mover = await self._world()
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            result = await world.service.play(
+                chatroom_id=_CHATROOM, subject_id=mover, base_version=0, table=[[1, 0]], structures=[_LR]
+            )
+        assert result.rejection is None
+        view = result.view
+        assert [[t.id for t in s] for s in view.table] == [[1, 0]]
+        assert view.table_structures == (_LR,)
+        assert view.table_forms == (("叨",),)
+        assert view.rules["placement"] is True
+        (added,) = view.recent_moves[-1].added
+        assert (added.structure, added.forms) == (_LR, ("叨",))
+
+    async def test_a_misplaced_set_is_recorded_as_such_and_costs_the_turn(self) -> None:
+        world, mover = await self._world()
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            result = await world.service.play(
+                chatroom_id=_CHATROOM, subject_id=mover, base_version=0, table=[[0, 1]], structures=[_LR]
+            )
+        assert isinstance(result.rejection, MisplacedSet)
+        assert result.rejection.public_code == "activities/game-invalid-set"
+        (attempt,) = world.repo.attempts
+        assert attempt["code"] == "activities/game-set-misplaced"
+        assert attempt["structures"] == (_LR,)
+        ((_, move),) = world.repo.moves
+        assert move.penalty is True
+
+    async def test_the_room_sees_the_structure_being_staged(self) -> None:
+        world, mover = await self._world()
+        with patch.object(gs, "now", return_value=_T0):
+            await world.service.put_staging(
+                chatroom_id=_CHATROOM,
+                subject_id=mover,
+                base_version=0,
+                sets=[[0, 1]],
+                loose=[],
+                structures=[_TB],
+            )
+            view = await world.service.view(chatroom_id=_CHATROOM, viewer_subject_id=None)
+        assert view.staging is not None
+        assert view.staging.structures == (_TB,)
 
 
 class TestBoardExtras:

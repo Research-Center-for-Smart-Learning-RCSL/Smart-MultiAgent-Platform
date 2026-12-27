@@ -10,5 +10,6 @@ export type StagingOut = {
     loose: Array<TileOut>;
     seat: number;
     sets: Array<Array<TileOut>>;
+    structures?: Array<('lr' | 'tb' | null)>;
 };
 

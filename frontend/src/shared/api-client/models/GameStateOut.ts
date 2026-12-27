@@ -32,6 +32,7 @@ export type GameStateOut = {
     summary: (GameSummaryOut | null);
     table: Array<Array<TileOut>>;
     table_forms: Array<Array<string>>;
+    table_structures?: Array<('lr' | 'tb' | null)>;
     turn: number;
     turn_deadline: string;
     version: number;

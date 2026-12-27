@@ -9,5 +9,6 @@ export type StagingIn = {
     base_version: number;
     loose: Array<number>;
     sets: Array<Array<number>>;
+    structures?: Array<('lr' | 'tb' | null)>;
 };
 

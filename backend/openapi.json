@@ -7875,6 +7875,11 @@
             "title": "Min Set Size",
             "type": "integer"
           },
+          "placement": {
+            "default": false,
+            "title": "Placement",
+            "type": "boolean"
+          },
           "turn_seconds": {
             "title": "Turn Seconds",
             "type": "integer"
@@ -8027,6 +8032,24 @@
               "type": "array"
             },
             "title": "Table Forms",
+            "type": "array"
+          },
+          "table_structures": {
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lr",
+                    "tb"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Table Structures",
             "type": "array"
           },
           "turn": {
@@ -11195,6 +11218,25 @@
             "title": "Base Version",
             "type": "integer"
           },
+          "structures": {
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lr",
+                    "tb"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "title": "Structures",
+            "type": "array"
+          },
           "table": {
             "items": {
               "items": {
@@ -13333,6 +13375,21 @@
             "title": "Forms",
             "type": "array"
           },
+          "structure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lr",
+                  "tb"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Structure"
+          },
           "tiles": {
             "items": {
               "$ref": "#/components/schemas/TileOut"
@@ -14087,6 +14144,25 @@
             "maxItems": 100,
             "title": "Sets",
             "type": "array"
+          },
+          "structures": {
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lr",
+                    "tb"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "title": "Structures",
+            "type": "array"
           }
         },
         "required": [
@@ -14119,6 +14195,24 @@
               "type": "array"
             },
             "title": "Sets",
+            "type": "array"
+          },
+          "structures": {
+            "items": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lr",
+                    "tb"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Structures",
             "type": "array"
           }
         },

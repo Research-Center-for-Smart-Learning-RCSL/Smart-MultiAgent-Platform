@@ -585,6 +585,8 @@ async def research_data_export(
                             removed=m.removed,
                             created_at=m.created_at,
                             penalty=m.penalty,
+                            added_structures=m.added_structures,
+                            removed_structures=m.removed_structures,
                         )
                         for m in g.moves
                     ),
@@ -599,6 +601,7 @@ async def research_data_export(
                             set_index=a.set_index,
                             proposed=a.proposed,
                             created_at=a.created_at,
+                            proposed_structures=a.proposed_structures,
                         )
                         for a in g.attempts
                     ),

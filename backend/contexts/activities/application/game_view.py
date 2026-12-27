@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from contexts.activities.domain.game import EndReason, GameStatus, Lexicon
+from contexts.activities.domain.game import EndReason, GameStatus, Lexicon, Structure
 from contexts.activities.infrastructure.game_staging_store import StoredStaging
 from contexts.activities.infrastructure.repositories.game_repo import MoveCounts, StoredGame, StoredMove
 
@@ -47,6 +47,8 @@ class SetView:
     tiles: tuple[TileView, ...]
     #: What the set forms in the lexicon; empty when no lexicon was at hand.
     forms: tuple[str, ...]
+    #: How the set is arranged, in a game that judges placement.
+    structure: Structure | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +92,8 @@ class StagingView:
     seat: int
     sets: tuple[tuple[TileView, ...], ...]
     loose: tuple[TileView, ...]
+    #: Parallel to ``sets`` in a game that judges placement, else empty.
+    structures: tuple[Structure | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +114,8 @@ class GameView:
     my_seat: int | None
     my_rack: tuple[TileView, ...] | None
     table_forms: tuple[tuple[str, ...], ...] = ()
+    #: Parallel to ``table`` in a game that judges placement, else empty.
+    table_structures: tuple[Structure | None, ...] = ()
     recent_moves: tuple[MoveView, ...] = ()
     summary: SummaryView | None = None
     staging: StagingView | None = None
@@ -147,13 +153,21 @@ def build_view(
     def face(tile: int) -> TileView:
         return TileView(tile, state.tiles[tile])
 
-    def forms(tiles: Sequence[int]) -> tuple[str, ...]:
+    def forms(tiles: Sequence[int], structure: Structure | None = None) -> tuple[str, ...]:
         if lexicon is None:
             return ()
-        return lexicon.forms(state.rules.unit, [state.tiles[t] for t in tiles])
+        values = [state.tiles[t] for t in tiles]
+        if state.rules.placement:
+            return lexicon.placed_forms(values, structure) if structure is not None else ()
+        return lexicon.forms(state.rules.unit, values)
 
-    def set_view(tiles: Sequence[int]) -> SetView:
-        return SetView(tuple(face(t) for t in tiles), forms(tiles))
+    def set_view(tiles: Sequence[int], structure: Structure | None = None) -> SetView:
+        return SetView(tuple(face(t) for t in tiles), forms(tiles, structure), structure)
+
+    def sets_view(
+        sets: Sequence[Sequence[int]], structures: Sequence[Structure | None]
+    ) -> tuple[SetView, ...]:
+        return tuple(set_view(s, structures[i] if structures else None) for i, s in enumerate(sets))
 
     my_seat = next((i for i, p in enumerate(stored.seats) if p.subject_id == viewer_subject_id), None)
     shown_staging = None
@@ -166,6 +180,7 @@ def build_view(
             seat=staging.seat,
             sets=tuple(tuple(face(t) for t in s) for s in staging.sets),
             loose=tuple(face(t) for t in staging.loose),
+            structures=staging.structures if state.rules.placement else (),
         )
     summary = None
     if counts is not None and not state.active:
@@ -194,6 +209,7 @@ def build_view(
             "max_dismantles": state.rules.max_dismantles,
             "max_dismantles_per_turn": state.rules.max_dismantles_per_turn,
             "turn_seconds": state.rules.turn_seconds,
+            "placement": state.rules.placement,
         },
         turn=state.turn,
         seat=state.seat,
@@ -215,7 +231,12 @@ def build_view(
         my_rack=(
             tuple(TileView(t, state.tiles[t]) for t in state.hands[my_seat]) if my_seat is not None else None
         ),
-        table_forms=tuple(forms(tiles) for tiles in state.table) if lexicon is not None else (),
+        table_forms=(
+            tuple(forms(tiles, state.structure_of(i)) for i, tiles in enumerate(state.table))
+            if lexicon is not None
+            else ()
+        ),
+        table_structures=state.structures,
         recent_moves=tuple(
             MoveView(
                 n=m.n,
@@ -225,8 +246,8 @@ def build_view(
                 automatic=m.automatic,
                 penalty=m.penalty,
                 placed=m.placed,
-                added=tuple(set_view(s) for s in m.added),
-                removed=tuple(set_view(s) for s in m.removed),
+                added=sets_view(m.added, m.added_structures),
+                removed=sets_view(m.removed, m.removed_structures),
             )
             for m in recent
         ),

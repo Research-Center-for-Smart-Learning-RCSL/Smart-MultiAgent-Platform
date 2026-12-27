@@ -841,6 +841,9 @@ class ResearchExportGameMove:
     removed: tuple[tuple[str, ...], ...]
     created_at: dt.datetime
     penalty: bool = False
+    # Parallel to ``added`` and ``removed`` ("lr", "tb" or None); empty when no set has one.
+    added_structures: tuple[str | None, ...] = ()
+    removed_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -860,6 +863,7 @@ class ResearchExportGameAttempt:
     set_index: int | None
     proposed: tuple[tuple[str, ...], ...]
     created_at: dt.datetime
+    proposed_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -30,6 +30,7 @@ from contexts.activities.interfaces.facade import (
     MoveView,
     SetView,
     StagingView,
+    Structure,
     SummaryView,
     TileView,
 )
@@ -71,6 +72,8 @@ _STAGING_PER_WINDOW = 120
 _TileId = Annotated[int, Field(strict=True, ge=0, le=_MAX_TILE_ID)]
 _TileSet = Annotated[list[_TileId], Field(min_length=1, max_length=_MAX_SET_TILES)]
 _Version = Annotated[int, Field(strict=True, ge=0, le=_MAX_VERSION)]
+# How a component set is arranged, in a game that judges placement ([R30.55]).
+_Structure = Literal["lr", "tb"]
 
 
 class PlayIn(BaseModel):
@@ -80,6 +83,9 @@ class PlayIn(BaseModel):
 
     base_version: _Version
     table: list[_TileSet] = Field(max_length=_MAX_SETS)
+    #: Parallel to ``table``: each set's structure in a game that judges placement,
+    #: null for a set that takes none. Empty, or left out, in a game that does not.
+    structures: list[_Structure | None] = Field(default_factory=list, max_length=_MAX_SETS)
 
 
 class DrawIn(BaseModel):
@@ -96,6 +102,8 @@ class StagingIn(BaseModel):
     base_version: _Version
     sets: list[_TileSet] = Field(max_length=_MAX_SETS)
     loose: list[_TileId] = Field(max_length=_MAX_TILE_ID + 1)
+    #: Parallel to ``sets``, as in a play.
+    structures: list[_Structure | None] = Field(default_factory=list, max_length=_MAX_SETS)
 
 
 class TileOut(BaseModel):
@@ -129,6 +137,8 @@ class SetOut(BaseModel):
     tiles: list[TileOut]
     #: What the set forms in the lexicon.
     forms: list[str]
+    #: How the set is arranged, in a game that judges placement.
+    structure: _Structure | None = None
 
 
 class MoveOut(BaseModel):
@@ -163,6 +173,8 @@ class StagingOut(BaseModel):
     seat: int
     sets: list[list[TileOut]]
     loose: list[TileOut]
+    #: Parallel to ``sets`` in a game that judges placement, else empty.
+    structures: list[_Structure | None] = Field(default_factory=list)
 
 
 class GameStateOut(BaseModel):
@@ -190,6 +202,8 @@ class GameStateOut(BaseModel):
     my_rack: list[TileOut] | None
     #: Per table set, in table order, what it forms.
     table_forms: list[list[str]]
+    #: Per table set, its structure in a game that judges placement; empty otherwise.
+    table_structures: list[_Structure | None] = Field(default_factory=list)
     recent_moves: list[MoveOut]
     summary: GameSummaryOut | None
     staging: StagingOut | None
@@ -216,10 +230,15 @@ _MoveKind = Literal["play", "draw", "pass"]
 # The stored kind is constrained by ck_activity_game_moves_kind; this narrows it for
 # the response model, and a kind outside it would fail loudly here.
 _MOVE_KINDS: dict[str, _MoveKind] = {"play": "play", "draw": "draw", "pass": "pass"}
+_STRUCTURES: dict[str, _Structure] = {"lr": "lr", "tb": "tb"}
+
+
+def _structure_out(structure: Structure | None) -> _Structure | None:
+    return _STRUCTURES[structure.value] if structure is not None else None
 
 
 def _set_out(s: SetView) -> SetOut:
-    return SetOut(tiles=_tiles(s.tiles), forms=list(s.forms))
+    return SetOut(tiles=_tiles(s.tiles), forms=list(s.forms), structure=_structure_out(s.structure))
 
 
 def _move_out(m: MoveView) -> MoveOut:
@@ -251,7 +270,12 @@ def _summary_out(s: SummaryView) -> GameSummaryOut:
 
 
 def _staging_out(s: StagingView) -> StagingOut:
-    return StagingOut(seat=s.seat, sets=[_tiles(tiles) for tiles in s.sets], loose=_tiles(s.loose))
+    return StagingOut(
+        seat=s.seat,
+        sets=[_tiles(tiles) for tiles in s.sets],
+        loose=_tiles(s.loose),
+        structures=[_structure_out(st) for st in s.structures],
+    )
 
 
 def _state_out(view: GameView) -> GameStateOut:
@@ -282,6 +306,7 @@ def _state_out(view: GameView) -> GameStateOut:
         my_seat=view.my_seat,
         my_rack=_tiles(view.my_rack) if view.my_rack is not None else None,
         table_forms=[list(forms) for forms in view.table_forms],
+        table_structures=[_structure_out(st) for st in view.table_structures],
         recent_moves=[_move_out(m) for m in view.recent_moves],
         summary=_summary_out(view.summary) if view.summary is not None else None,
         staging=_staging_out(view.staging) if view.staging is not None else None,
@@ -366,6 +391,8 @@ async def play_activity_game(
         subject_id=principal.user_id,
         base_version=body.base_version,
         table=body.table,
+        # Empty means none were sent, which is what every play of a game without placement does.
+        structures=body.structures or None,
     )
     await db.commit()
     view = result.view
@@ -374,7 +401,7 @@ async def play_activity_game(
     return GamePlayOutcomeOut(
         accepted=rejection is None,
         rejection=(
-            GameRejectionOut(code=rejection.code, set_index=rejection.set_index)
+            GameRejectionOut(code=rejection.public_code, set_index=rejection.set_index)
             if rejection is not None
             else None
         ),
@@ -398,6 +425,7 @@ async def put_activity_game_staging(
         base_version=body.base_version,
         sets=body.sets,
         loose=body.loose,
+        structures=body.structures or None,
     )
     if published is not None:
         await dispatch_game_staged(chatroom_id, published.activation_id, published.version)

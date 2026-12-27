@@ -7,6 +7,7 @@
  */
 export type PlayIn = {
     base_version: number;
+    structures?: Array<('lr' | 'tb' | null)>;
     table: Array<Array<number>>;
 };
 
