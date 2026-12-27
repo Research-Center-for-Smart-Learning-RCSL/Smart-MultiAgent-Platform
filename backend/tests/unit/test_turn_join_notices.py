@@ -93,6 +93,16 @@ class TestPlacement:
     def test_no_dated_row_places_nothing(self) -> None:
         assert te._joins_in_window([_row(None, "a")], [(uuid.uuid4(), T0)]) == []
 
+    def test_a_room_with_no_messages_places_every_recorded_arrival(self) -> None:
+        """Nothing lies before the window of a room nobody has written in yet."""
+        first, second = uuid.uuid4(), uuid.uuid4()
+
+        kept = te._joins_in_window(
+            [], [(second, T0 + timedelta(seconds=30)), (first, T0)], room_has_messages=False
+        )
+
+        assert kept == [(first, T0), (second, T0 + timedelta(seconds=30))]
+
     def test_each_arrival_precedes_the_first_message_sent_after_it(self) -> None:
         """AC-3: at the join's position, after the gap notice that spans it."""
         rows = [_row(T0, "a"), _row(T0 + timedelta(minutes=4), "b")]
@@ -141,10 +151,18 @@ class TestParticipantFacts:
 
 
 class TestTheTurnCarriesArrivals:
-    async def _run(self, monkeypatch, *, creator: uuid.UUID | None, joins: list[tuple[uuid.UUID, datetime]]):
+    async def _run(
+        self,
+        monkeypatch,
+        *,
+        creator: uuid.UUID | None,
+        joins: list[tuple[uuid.UUID, datetime]],
+        rows: list[Any] | None = None,
+    ):
         agent = make_agent()
         engine, _ = wire_engine(monkeypatch, agent, note={})
-        rows = [_row(T0 - timedelta(minutes=8), "first"), _row(T0 - timedelta(minutes=1), "second")]
+        if rows is None:
+            rows = [_row(T0 - timedelta(minutes=8), "first"), _row(T0 - timedelta(minutes=1), "second")]
         seen: dict[str, Any] = {}
 
         async def _history(*a: Any, **k: Any) -> list[Any]:
@@ -175,7 +193,7 @@ class TestTheTurnCarriesArrivals:
         engine._participant_facts = _facts  # type: ignore[attr-defined]
         monkeypatch.setattr(te, "_now", lambda: T0)
 
-        await engine._run_locked(
+        seen["result"] = await engine._run_locked(
             agent_id=agent.id,
             chatroom_id=uuid.uuid4(),
             trigger="on_join",
@@ -185,6 +203,30 @@ class TestTheTurnCarriesArrivals:
             trigger_message_id=None,
         )
         return seen
+
+    async def test_the_first_arrival_in_an_empty_room_is_what_the_turn_answers(self, monkeypatch) -> None:
+        """[R15.26] with `allow_self_open`: the wake must not end as `no_input`."""
+        who = uuid.uuid4()
+
+        seen = await self._run(monkeypatch, creator=None, joins=[(who, T0 - timedelta(minutes=1))], rows=[])
+
+        assert seen["result"].status == "completed"
+        assert [m["content"] for m in seen["messages"]] == [
+            f'[Room notice] {_code(who)} "Newcomer" connected to the room.'
+        ]
+        assert seen["joined"] == frozenset({who})
+
+    async def test_an_empty_room_with_only_the_creator_arrived_still_has_nothing_to_answer(
+        self, monkeypatch
+    ) -> None:
+        creator = uuid.uuid4()
+
+        seen = await self._run(
+            monkeypatch, creator=creator, joins=[(creator, T0 - timedelta(minutes=1))], rows=[]
+        )
+
+        assert seen["result"].reason == "no_input"
+        assert "messages" not in seen
 
     async def test_a_join_inside_the_window_reaches_the_model(self, monkeypatch) -> None:
         """AC-3 and AC-4 end to end through `_run_locked`."""
