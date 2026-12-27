@@ -534,7 +534,14 @@ import { useSessionStore } from '@shared/stores/session'
 import { useOrchestrationStore } from '@shared/stores/orchestration'
 import type { ApprovalWithVotes } from '@shared/types/workflow'
 import { ApprovalCard } from '@slices/workflow'
-import { ActivityPanel, GameBoard, getActiveActivation, readGameRules, useActivitiesStore } from '@slices/activities'
+import {
+  ActivityPanel,
+  GameBoard,
+  getActiveActivation,
+  readGameRules,
+  useActivitiesStore,
+  useLastGameResult,
+} from '@slices/activities'
 import { useCanvasSplitPane } from '@slices/canvas'
 
 const LazyCanvasPanel = defineAsyncComponent(() =>
@@ -600,6 +607,7 @@ const orchStore = useOrchestrationStore()
 const activitiesStore = useActivitiesStore()
 const chatroomId = route.params.chatroomId as string
 const projectId = (route.params.projectId as string) || ''
+useLastGameResult(chatroomId)
 
 // Who "you" are in this room: the guest session when a guest token is held,
 // otherwise the signed-in user. Guest first, because `session.me` can still be
