@@ -14,7 +14,6 @@ until 2026-11-01 is frozen in `archive/board-history-to-2026-11.md`.
 | [`2026-11-10-crat-lab-trial-fixes`](2026-11-10-crat-lab-trial-fixes/spec.md) | feature | in-progress | CRAT lab trial fixes: guest group votes, round briefs, submission wakes and a better teacher agent |
 | [`2026-12-14-chinese-rummy-activity`](2026-12-14-chinese-rummy-activity/spec.md) | feature | in-progress | Chinese Rummy: a cooperative, turn-based tile game as an activity type |
 | [`2026-12-20-chinese-rummy-phase2-rules-and-board`](2026-12-20-chinese-rummy-phase2-rules-and-board/spec.md) | feature | in-progress | Chinese Rummy phase 2: fixed deals, revised rules and a readable board |
-| [`2026-12-27-chinese-rummy-phase3-placement-and-copy`](2026-12-27-chinese-rummy-phase3-placement-and-copy/spec.md) | feature | in-progress | Chinese Rummy phase 3: placement-aware component sets and copyable tiles |
 
 ## Ready now
 

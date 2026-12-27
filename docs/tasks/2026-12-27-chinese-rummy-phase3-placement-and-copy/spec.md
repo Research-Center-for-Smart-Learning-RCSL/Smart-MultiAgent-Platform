@@ -1,6 +1,6 @@
 ---
 type: feature
-status: in-progress
+status: implemented
 created: 2026-12-27
 requirements: [R30.50, R30.51, R30.53, R30.54, R30.55, R30.56, R30.57]
 depends_on: []
@@ -299,7 +299,7 @@ surface changes.
 - [x] AC-3: With placement on, a set whose tiles form a character only in another order or
   structure is refused, costs the turn and a penalty draw, returns the same problem as an invalid
   set, and is recorded with `activities/game-set-misplaced`.
-- [ ] AC-4: With placement on, the committed table, the move log and the view keep each set's order
+- [x] AC-4: With placement on, the committed table, the move log and the view keep each set's order
   and structure, and `table_forms` matches them; a game started without placement reads and plays
   as before.
 - [x] AC-5: Reordering or restructuring a committed set does not count as taking it apart; the
@@ -317,7 +317,7 @@ surface changes.
   writes the face to the clipboard and shows a toast, and a failed write shows `common.copyFailed`.
 - [x] AC-9: The agent activity block names each placed set's structure, the research export writes
   placed sets in IDS form, and the Rummy agent pack states the placement rule.
-- [ ] AC-10: On staging, with the regenerated pack and re-verified deals, a scripted run shows 召
+- [x] AC-10: On staging, with the regenerated pack and re-verified deals, a scripted run shows 召
   accepted only in its placement, a misplaced set refused and penalised, a structure switch
   reflected on another player's board, and a copied tile pasted into the chat.
 
@@ -390,6 +390,15 @@ Amend **[R30.54]**: append "A set of a game that judges placement is shown with 
 - **D-5, placement tests live in their own file.** Section 12 names `test_rummy_engine.py`; the
   placement cases are in `test_rummy_placement.py` with their own fixture tiles, and the storage
   round trips are in `test_game_set_storage.py`, so the existing order-blind tests stay unchanged.
+- **D-6, the AC-10 run used the characters the fixed deal holds.** Deal `components-3p-0` has no 刀,
+  so 召 cannot be built from it. The staging run of 2026-12-27 (three guests, room
+  `11a07f84-34db-4868-9b84-77331cd84f10`) showed the same rule with the deal's own tiles: 糹 then 召
+  stacked was refused, penalised and recorded as `activities/game-set-misplaced`, and the same tiles
+  side by side were accepted as 紹; 艹 then 因 and 木 then 火 stacked were accepted as 茵 and 杰.
+  Another player's board showed the stacked arrangement while it was staged, and a tile copied from
+  another seat's hand was pasted into the chat. The rebuilt pack has the same 3,903 entries as the
+  one it replaced, and regenerating the deal set with the original parameters gave the same ten
+  deals, racks and piles, now pinned to `components-1a0fe1ad91fb`; `deals verify` passed for all ten.
 
 ## 16. Follow-ups
 
