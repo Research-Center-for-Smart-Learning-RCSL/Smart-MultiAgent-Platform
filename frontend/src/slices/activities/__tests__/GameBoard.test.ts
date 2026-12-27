@@ -106,6 +106,23 @@ describe('what a seated player sees', () => {
     expect(w.findAll('[data-testid="game-seat-tiles"]')).toHaveLength(3)
   })
 
+  it('tells only the player on turn that it is their turn', async () => {
+    const mine = await mountBoard()
+    expect(mine.get('[data-testid="game-rules"]').text()).toContain('Your turn: put tiles')
+    mine.unmount()
+
+    getGameMock.mockResolvedValue(buildGameState({ my_seat: null, my_rack: null }))
+    const watcher = await mountBoard()
+    const watcherRules = watcher.get('[data-testid="game-rules"]').text()
+    expect(watcherRules).not.toContain('Your turn')
+    expect(watcherRules).toContain('On a turn: the player puts tiles on the table to make characters')
+    watcher.unmount()
+
+    getGameMock.mockResolvedValue(buildGameState({ seat: 0 }))
+    const waiting = await mountBoard()
+    expect(waiting.get('[data-testid="game-rules"]').text()).not.toContain('Your turn')
+  })
+
   it('falls back to a numbered player for someone it has no name for', async () => {
     const w = await mountBoard({ participantNames: {} })
 
@@ -454,6 +471,18 @@ describe('phase 2 board parts ([R30.56])', () => {
     expect(w.get('[data-testid="game-summary-penalties"]').text()).toBe('1')
     expect(w.get('[data-testid="game-summary-tilesLeft"]').text()).toBe('5')
     expect(w.find('[data-testid="game-teacher-tip"]').exists()).toBe(false)
+  })
+
+  it('hands a finished game to the store, so its result outlives the round', async () => {
+    const summary = { turns: 9, plays: 3, draws: 4, passes: 1, automatic: 2, penalties: 1, refused: 1, dismantles_used: 2, tiles_left: 5 }
+    getGameMock.mockResolvedValue(buildGameState({ status: 'finished', end_reason: 'time_up', summary }))
+    await mountBoard()
+    expect(useActivitiesStore().getFinishedGame(ROOM)).toEqual({ activationId: 'act_1', endReason: 'time_up', summary })
+  })
+
+  it('hands nothing to the store while the game is still running', async () => {
+    await mountBoard()
+    expect(useActivitiesStore().getFinishedGame(ROOM)).toBeNull()
   })
 
   it('shows the arrangement of the player on turn read only, with no verdict on it', async () => {

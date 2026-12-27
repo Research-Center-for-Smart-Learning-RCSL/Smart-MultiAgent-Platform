@@ -373,6 +373,9 @@
       "refusedPassed": "Your turn ended; the pile was empty, so you drew nothing.",
       "rulesTurnComponent": "Your turn: put tiles on the table to make characters (sets may be taken apart and regrouped), or draw one.",
       "rulesTurnWord": "Your turn: put tiles on the table to make words (sets may be taken apart and regrouped), or draw one.",
+      "rulesTurnOtherComponent": "On a turn: the player puts tiles on the table to make characters (sets may be taken apart and regrouped), or draws one.",
+      "rulesTurnOtherWord": "On a turn: the player puts tiles on the table to make words (sets may be taken apart and regrouped), or draws one.",
+      "lastGameTitle": "Last game",
       "rulePenalty": "a broken rule is sent back and costs a drawn tile",
       "roundLabel": "This round:"
     }

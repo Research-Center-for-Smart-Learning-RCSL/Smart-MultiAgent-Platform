@@ -57,9 +57,13 @@ const roundDeadline = computed(() => {
   return activation.deadlineAt ?? null
 })
 
-const rulesTurnLine = computed(() =>
-  state.value?.rules.unit === 'character' ? t('activities.game.rulesTurnWord') : t('activities.game.rulesTurnComponent'),
-)
+// Addressed to "you" only for the player on turn; spectators and waiting players
+// read the same rule about whoever is on turn.
+const rulesTurnLine = computed(() => {
+  const word = state.value?.rules.unit === 'character'
+  if (game.myTurn.value) return t(word ? 'activities.game.rulesTurnWord' : 'activities.game.rulesTurnComponent')
+  return t(word ? 'activities.game.rulesTurnOtherWord' : 'activities.game.rulesTurnOtherComponent')
+})
 
 const rulesLimitsLine = computed(() => {
   const rules = state.value?.rules

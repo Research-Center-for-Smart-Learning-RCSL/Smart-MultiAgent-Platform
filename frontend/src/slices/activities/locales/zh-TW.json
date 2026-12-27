@@ -373,6 +373,9 @@
       "refusedPassed": "這一回合結束；牌堆已經空了，所以沒有抽牌。",
       "rulesTurnComponent": "輪到你：把手牌放上桌組成字（可拆開重組），或抽一張。",
       "rulesTurnWord": "輪到你：把手牌放上桌組成詞（可拆開重組），或抽一張。",
+      "rulesTurnOtherComponent": "輪到的人：把手牌放上桌組成字（可拆開重組），或抽一張。",
+      "rulesTurnOtherWord": "輪到的人：把手牌放上桌組成詞（可拆開重組），或抽一張。",
+      "lastGameTitle": "上一局的結果",
       "rulePenalty": "出錯會退回並罰抽",
       "roundLabel": "本局"
     }
