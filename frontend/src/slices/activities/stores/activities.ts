@@ -15,6 +15,7 @@ import type {
   ActivityMemberGroupRef,
   ActivityOutcome,
   ActivitySubmission,
+  GameState,
 } from '../types'
 
 /** One room's group-proposal state for the current round.
@@ -61,6 +62,17 @@ export interface GameSignal {
   stagedTick: number
 }
 
+/** The result of a room's last finished game, kept past the end of its activation.
+ *
+ *  An agent leading the round ends the activation soon after the game is over, and
+ *  the board goes with it; the result stays readable in the activity tab until the
+ *  room starts something else. Only what a board in this client already received. */
+export interface FinishedGame {
+  activationId: string
+  endReason: GameState['end_reason']
+  summary: NonNullable<GameState['summary']>
+}
+
 function emptyGameSignal(): GameSignal {
   return { activationId: null, seenVersion: 0, refreshTick: 0, stagedTick: 0 }
 }
@@ -76,6 +88,7 @@ export const useActivitiesStore = defineStore('activities', () => {
   const activationVersions = reactive<Record<string, number>>({})
   const proposalRooms = reactive<Record<string, ProposalRoomState>>({})
   const games = reactive<Record<string, GameSignal>>({})
+  const finishedGames = reactive<Record<string, FinishedGame>>({})
 
   function ensureRoom(roomId: string): Record<string, ActivityOutcome> {
     if (!outcomes[roomId]) outcomes[roomId] = {}
@@ -145,6 +158,9 @@ export const useActivitiesStore = defineStore('activities', () => {
           brief: activation.brief ?? null,
         }
       : activation
+    if (finishedGames[roomId] && finishedGames[roomId]!.activationId !== activations[roomId]!.id) {
+      delete finishedGames[roomId]
+    }
     activationVersions[roomId] = (activationVersions[roomId] ?? 0) + 1
   }
 
@@ -295,12 +311,21 @@ export const useActivitiesStore = defineStore('activities', () => {
     return games[roomId] ?? emptyGameSignal()
   }
 
+  function recordFinishedGame(roomId: string, game: FinishedGame): void {
+    finishedGames[roomId] = game
+  }
+
+  function getFinishedGame(roomId: string): FinishedGame | null {
+    return finishedGames[roomId] ?? null
+  }
+
   function resetRoom(roomId: string): void {
     delete games[roomId]
     delete outcomes[roomId]
     delete activations[roomId]
     delete activationVersions[roomId]
     delete proposalRooms[roomId]
+    delete finishedGames[roomId]
   }
 
   function clearAll(): void {
@@ -309,6 +334,7 @@ export const useActivitiesStore = defineStore('activities', () => {
     Object.keys(activationVersions).forEach((k) => delete activationVersions[k])
     Object.keys(proposalRooms).forEach((k) => delete proposalRooms[k])
     Object.keys(games).forEach((k) => delete games[k])
+    Object.keys(finishedGames).forEach((k) => delete finishedGames[k])
   }
 
   // Reset on session.clear() without the session store importing this one (H14).
@@ -335,6 +361,8 @@ export const useActivitiesStore = defineStore('activities', () => {
     applyGameStaged,
     requestGameRefresh,
     getGameSignal,
+    recordFinishedGame,
+    getFinishedGame,
     resetRoom,
     clearAll,
   }

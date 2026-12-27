@@ -4,7 +4,13 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GameSummaryOut } from '@shared/api-client'
 
-const props = defineProps<{ summary: GameSummaryOut }>()
+const props = defineProps<{
+  summary: GameSummaryOut
+  /** Why the game ended, shown under the title; the board states it elsewhere. */
+  endLine?: string | null
+  /** Heading override, for a result read after its round has ended. */
+  title?: string | null
+}>()
 
 const { t } = useI18n()
 
@@ -26,8 +32,15 @@ const rows = computed(() => [
     data-testid="game-summary"
   >
     <h3 class="game-summary__title">
-      {{ t('activities.game.summary.title') }}
+      {{ title ?? t('activities.game.summary.title') }}
     </h3>
+    <p
+      v-if="endLine"
+      class="game-summary__end"
+      data-testid="game-summary-end"
+    >
+      {{ endLine }}
+    </p>
     <dl class="game-summary__list">
       <div
         v-for="row in rows"
@@ -56,6 +69,9 @@ const rows = computed(() => [
   margin: 0;
   font-size: var(--font-size-sm);
   font-weight: var(--weight-semibold);
+}
+.game-summary__end {
+  margin: 0;
 }
 .game-summary__list {
   margin: 0;

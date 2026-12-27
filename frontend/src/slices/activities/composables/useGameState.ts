@@ -166,6 +166,16 @@ export function useGameState(options: UseGameStateOptions): UseGameState {
     await query.refetch()
   }
 
+  // The board closes when the round's activation ends; the result outlives it.
+  watch(state, (game) => {
+    if (game?.status !== 'finished' || !game.summary) return
+    store.recordFinishedGame(chatroomId(), {
+      activationId: game.activation_id,
+      endReason: game.end_reason,
+      summary: game.summary,
+    })
+  }, { immediate: true })
+
   // ---- re-reads ------------------------------------------------------------
   watch(
     () => store.getGameSignal(chatroomId()).seenVersion,

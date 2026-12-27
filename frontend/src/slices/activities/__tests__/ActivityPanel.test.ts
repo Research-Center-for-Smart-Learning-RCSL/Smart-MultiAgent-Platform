@@ -982,3 +982,32 @@ describe('ActivityPanel — cross-scope key collision (AC-5)', () => {
     expect(wrapper.text()).not.toContain('activities.panel.platformTypeOption')
   })
 })
+
+describe('ActivityPanel — the last game after its round', () => {
+  const SUMMARY = { turns: 19, plays: 10, draws: 5, passes: 3, automatic: 3, penalties: 1, refused: 1, dismantles_used: 0, tiles_left: 10 }
+
+  it('keeps the result readable once the round is over, until another round starts', async () => {
+    getActiveActivationMock.mockResolvedValue(null)
+    const wrapper = await renderView(ActivityPanel, {
+      props: { chatroomId: 'c1', projectId: 'p1', isCreator: false },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="game-last-result"]').exists()).toBe(false)
+    const store = useActivitiesStore()
+    store.recordFinishedGame('c1', { activationId: 'act_done', endReason: 'stalled', summary: SUMMARY })
+    await flushPromises()
+
+    const result = wrapper.get('[data-testid="game-last-result"]')
+    expect(result.text()).toContain('activities.game.lastGameTitle')
+    expect(result.get('[data-testid="game-summary-end"]').text()).toBe('activities.game.finished.stalled')
+    expect(result.get('[data-testid="game-summary-tilesLeft"]').text()).toBe('10')
+
+    store.setActivation('c1', { id: 'act_next', activityTypeId: 't1', startedByUserId: null })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="game-last-result"]').exists()).toBe(false)
+    store.clearActivation('c1', 'act_next')
+    await flushPromises()
+    // A new round replaces the old result; it does not come back when that round ends.
+    expect(wrapper.find('[data-testid="game-last-result"]').exists()).toBe(false)
+  })
+})
