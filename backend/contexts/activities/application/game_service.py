@@ -426,7 +426,9 @@ class GameService:
         recent = await self._repo.recent_moves(stored.id, limit=RECENT_MOVES)
         counts = None if stored.state.active else await self._repo.move_counts(stored.id)
         staging = await self._staging.get(stored.id) if with_staging and stored.state.active else None
-        return build_view(stored, viewer, lexicon=lexicon, recent=recent, counts=counts, staging=staging)
+        return build_view(
+            stored, viewer, lexicon=lexicon, recent=recent, counts=counts, staging=staging, show_hands=True
+        )
 
     async def _record_turns(
         self, activation: ActivityActivation, stored: StoredGame, moves: Sequence[Move]

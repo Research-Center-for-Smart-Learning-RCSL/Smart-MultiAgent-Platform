@@ -64,7 +64,8 @@
         "lexicon": "components",
         "deal_set": "components",
         "deal": "components-3p-0"
-      }
+      },
+      "default_time_limit_minutes": 20
     },
     {
       "key": "chinese-rummy-words",
@@ -127,7 +128,8 @@
         "lexicon": "words",
         "deal_set": "words",
         "deal": "words-3p-5"
-      }
+      },
+      "default_time_limit_minutes": 20
     }
   ]
 }
