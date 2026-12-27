@@ -97,10 +97,6 @@ class MoveCounts:
     refused: int
 
 
-def _sets(raw: Any) -> tuple[tuple[int, ...], ...]:
-    return _placed_sets(raw)[0]
-
-
 def _placed_sets(raw: Any) -> tuple[tuple[tuple[int, ...], ...], tuple[Structure | None, ...]]:
     """Sets as stored: a list of tile ids, or ``{"tiles", "structure"}`` for a set
     of a game that judges placement (phase 3, no migration: the columns are JSONB)."""

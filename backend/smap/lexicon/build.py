@@ -183,7 +183,7 @@ def make_pack(
     digest = hashlib.sha256(
         json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:12]
-    # Format 2 only when an entry records a structure, so a pack without one keeps the
-    # format, and therefore the version, every deal set verified against it names.
+    # Format 2 only when an entry records a structure, so a pack without one (the word
+    # pack) stays readable by a loader that knows only format 1.
     placed = any("structure" in entry for entry in components)
     return {"format": 2 if placed else 1, "version": f"{kind}-{digest}", **body}

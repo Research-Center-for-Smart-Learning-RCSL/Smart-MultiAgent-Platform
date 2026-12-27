@@ -146,7 +146,7 @@ const namesBySeat = computed<Record<number, string>>(() =>
 )
 
 const unit = computed(() => state.value?.rules.unit ?? 'component')
-const placement = computed(() => !!state.value?.rules.placement)
+const placement = game.placement
 /** A word reads in order, and so does a component set whose placement is judged. */
 const reorderable = computed(() => unit.value === 'character' || placement.value)
 

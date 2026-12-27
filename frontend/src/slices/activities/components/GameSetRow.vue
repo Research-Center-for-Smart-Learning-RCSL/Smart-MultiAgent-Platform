@@ -8,7 +8,7 @@ import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon } from '@heroicons/vue/24/outline'
 import { SButton } from '@shared/ui'
-import type { Structure } from '../composables/gameStaging'
+import { DEFAULT_STRUCTURE, takesStructure, type Structure } from '../composables/gameStaging'
 import GameTileButton from './GameTileButton.vue'
 import GameTileCopy from './GameTileCopy.vue'
 
@@ -75,8 +75,8 @@ async function move(tileId: number, from: number, to: number, direction: 'left' 
 }
 
 /** A pair whose structure matters; only a pair has one of the two structures. */
-const placed = computed(() => props.placement && props.tiles.length === 2)
-const shape = computed<Structure>(() => props.structure ?? 'lr')
+const placed = computed(() => props.placement && takesStructure(props.tiles.map((tile) => tile.id)))
+const shape = computed<Structure>(() => props.structure ?? DEFAULT_STRUCTURE)
 const stacked = computed(() => placed.value && shape.value === 'tb')
 
 const label = computed(() => {
