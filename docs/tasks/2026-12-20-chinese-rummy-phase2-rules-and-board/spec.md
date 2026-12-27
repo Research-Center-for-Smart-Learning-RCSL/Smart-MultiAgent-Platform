@@ -518,6 +518,19 @@ Appended by /build. Empty means the implementation matches this spec exactly.
   apart" wording. [R30.56] is updated for the turn line and the kept result. The playtest did not
   exercise taking sets apart, the per-turn dismantle preview, word-level reordering or the summary
   view itself, so AC-9 stays open for a run by people at the word level.
+- **D-11, two D-10 corrections that did not hold (2026-12-27).** A second scripted run on staging,
+  played to its end and followed by a word round the teacher opened itself, showed that two of the
+  D-10 corrections had no effect. The teacher still did not greet the first arrival in an empty
+  room: the `on_join` wake that `allow_self_open` now permits reached the turn engine and was
+  skipped as `no_input`, because arrivals were placed only from the first dated message on, and a
+  room with no messages placed none. A room nobody has written in has nothing before its window, so
+  every recorded arrival is now inside it ([R13.79]). The last game's result still did not appear
+  in the activity tab: the board recorded a finished game only while showing it, and it closes when
+  the activation ends, which is before it reads the finished state whenever the round is ended
+  mid-game. The chatroom host now re-reads the ended round's game once and keeps its summary unless
+  another round has started. The run also confirmed the D-10 prompt corrections: no comment on
+  individual plays mid-game, a single review that said plainly no set was taken apart, and no
+  "completed" wording.
 
 ## 16. Follow-ups
 
