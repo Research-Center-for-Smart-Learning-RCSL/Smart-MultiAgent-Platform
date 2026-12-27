@@ -166,6 +166,16 @@ class TestShippedPackContent:
         assert "`sets taken apart`" in prompt
         assert "不要把新放上桌的組說成「補齊」或「接上」原本的組" in prompt
 
+    @pytest.mark.parametrize("key", ["ta-rummy-teacher", "sa-rummy-peer", "aa-rummy-analyst"])
+    def test_every_rummy_agent_knows_components_are_judged_on_placement(self, key: str) -> None:
+        """Phase 3: the component course judges placement, and the state block
+        names each set's structure in English (`activity_context_provider`)."""
+        prompt = {a.key: a for _, a in SHIPPED_AGENTS}[key].system_prompt
+
+        assert "每一組先選「左右」或「上下」" in prompt
+        assert "部件對了但位置不對，跟組不成字一樣會被退回並罰抽" in prompt
+        assert "`(left-right)` 或 `(top-bottom)`" in prompt
+
     def test_no_pack_ships_call_only(self) -> None:
         """`call_only` also widens A2A: `a2a_scope.evaluate` lets any a2a-enabled
         agent in the project call a call_only agent with no shared context. An

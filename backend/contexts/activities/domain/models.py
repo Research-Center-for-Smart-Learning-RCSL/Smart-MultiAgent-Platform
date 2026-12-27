@@ -952,6 +952,10 @@ class RoomGameState:
     #: row ran out of time. Counted over the recent moves only, so a floor, not a total.
     turns_without_play: int = 0
     clock_outs_in_a_row: int = 0
+    #: Whether component sets are judged on order and structure, and, parallel to
+    #: ``table`` when they are, each set's structure ("lr", "tb" or None).
+    placement: bool = False
+    table_structures: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

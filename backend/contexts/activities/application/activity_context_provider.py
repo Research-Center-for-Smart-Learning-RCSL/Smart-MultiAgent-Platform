@@ -516,6 +516,11 @@ def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[st
     joiner = "+" if game.unit == "component" else ""
     if game.unit == "component":
         shape = f"a set is the components of one character, at least {game.min_set_size} of them"
+        if game.placement:
+            shape += (
+                ", placed in the character's reading order and as it is built, "
+                "side by side (left-right) or stacked (top-bottom)"
+            )
     else:
         shape = f"a set is the characters of one word in order, at least {game.min_set_size} of them"
     lines = [f"Game in progress: a cooperative tile game where {shape}. Everyone shares one table."]
@@ -551,10 +556,22 @@ def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[st
     lines.append(f"Sets taken apart so far: {game.dismantles_used} ({limit}).")
     shown = game.table[:STATE_MAX_GAME_SETS]
     lines.append(f"Sets on the table ({len(game.table)}):" if game.table else "The table is empty.")
-    lines.extend(f"- {joiner.join(_face(v) for v in tiles)}" for tiles in shown)
+    lines.extend(
+        f"- {joiner.join(_face(v) for v in tiles)}{_structure_note(game, index)}"
+        for index, tiles in enumerate(shown)
+    )
     if len(game.table) > len(shown):
         lines.append(f"({len(game.table) - len(shown)} more sets not shown.)")
     return lines
+
+
+_STRUCTURE_NAMES = {"lr": "left-right", "tb": "top-bottom"}
+
+
+def _structure_note(game: RoomGameState, index: int) -> str:
+    structure = game.table_structures[index] if index < len(game.table_structures) else None
+    name = _STRUCTURE_NAMES.get(structure) if structure else None
+    return f" ({name})" if name else ""
 
 
 def _brief_line(brief: str) -> str:

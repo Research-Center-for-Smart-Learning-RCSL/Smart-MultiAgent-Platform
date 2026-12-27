@@ -1320,6 +1320,22 @@ class TestGameSection:
         assert "- 電腦" in text
         assert "characters of one word in order" in text
 
+    def test_a_placed_game_names_each_sets_structure(self) -> None:
+        game = replace(
+            _game_state(table=(("刀", "口"), ("木", "木", "木"))),
+            placement=True,
+            table_structures=("tb", None),
+        )
+        text = _render_game(game)
+        assert "side by side (left-right) or stacked (top-bottom)" in text
+        assert "- 刀+口 (top-bottom)\n" in text + "\n"
+        assert "- 木+木+木\n" in text + "\n"
+
+    def test_a_game_without_placement_names_no_structure(self) -> None:
+        text = _render_game(_game_state())
+        assert "left-right" not in text
+        assert "top-bottom" not in text
+
     def test_an_unlimited_game_says_so(self) -> None:
         assert "(no limit)" in _render_game(_game_state(max_dismantles=None))
 

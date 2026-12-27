@@ -63,7 +63,8 @@
         "pile_size": 6,
         "lexicon": "components",
         "deal_set": "components",
-        "deal": "components-3p-0"
+        "deal": "components-3p-0",
+        "placement": true
       },
       "default_time_limit_minutes": 20
     },

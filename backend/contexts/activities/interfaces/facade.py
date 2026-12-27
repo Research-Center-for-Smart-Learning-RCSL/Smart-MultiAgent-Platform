@@ -661,6 +661,8 @@ class ActivitiesFacade:
             table=tuple(tuple(t.value for t in tiles) for tiles in view.table),
             turns_without_play=_trailing(view.recent_moves, lambda m: m.kind != "play"),
             clock_outs_in_a_row=_trailing(view.recent_moves, lambda m: m.automatic),
+            placement=bool(view.rules.get("placement")),
+            table_structures=tuple(st.value if st else None for st in view.table_structures),
         )
 
     # -- Platform wake facts ([R15.28], [R30.46]) ---------------------------
