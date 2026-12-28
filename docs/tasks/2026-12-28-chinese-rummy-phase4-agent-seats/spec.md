@@ -301,11 +301,19 @@ None.
   up to the 30-second statement timeout while that player's clock ran. A move therefore
   stands even if the agent's turn later fails. The approved peer move uses the same path
   and records `mcp.tool_invoked` with source `peer_review_approved` and the review id.
+  So that a move's session never waits on a lock its own turn holds, the seat is pinned
+  to the round that was running when the turn began; a round the same turn ended or
+  started is refused before any session opens.
 - D-7: The dashboard's class progress count (`count_for_activation`) and the attempt
   summary table (`attempt_summary_rows`) also leave agent seats out, which D-3 had missed.
 - D-8: Changing a binding's role clears its game seat, as it already resets the classroom
   role; a seated agent switched to observer mid-round is offered no game tools, since an
   observer turn never builds them.
+- D-9: Between rounds the activity-state block states how many agents the room creator has
+  seated for games and whether the reader is one of them, and the teacher prompt points at
+  that line. The staging run for AC-13 showed that without it the teacher agent cannot count
+  a seated agent toward the three seats before a game starts, since the hands that mark an
+  agent seat exist only once the game runs.
 
 ## 16. Follow-ups
 
