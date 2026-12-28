@@ -39,6 +39,7 @@ _OPTIONAL = (
     "deal_set",
     "deal",
     "placement",
+    "agent_seats",
 )
 
 
@@ -56,6 +57,8 @@ class GameConfig:
     deal_set: str | None = None
     deal: str | None = None
     placement: bool = False
+    # Rounds of the type may seat agents the room creator chose ([R30.58]).
+    agent_seats: bool = False
 
     def rules(self) -> Rules:
         return Rules(
@@ -92,6 +95,8 @@ class GameConfig:
         # Stored only when on, for the same reason: a type stored before phase 3 is off.
         if self.placement:
             stored["placement"] = True
+        if self.agent_seats:
+            stored["agent_seats"] = True
         return stored
 
 
@@ -150,6 +155,9 @@ def parse_game_config(raw: Any) -> GameConfig:
         raise GameConfigInvalid("game_config.placement must be true or false")
     if placement and unit is not TileUnit.COMPONENT:
         raise GameConfigInvalid("game_config.placement is judged only for the component unit")
+    agent_seats = raw.get("agent_seats", False)
+    if not isinstance(agent_seats, bool):
+        raise GameConfigInvalid("game_config.agent_seats must be true or false")
     return GameConfig(
         unit=unit,
         min_set_size=_bounded(raw, "min_set_size", 2, 4),
@@ -162,6 +170,7 @@ def parse_game_config(raw: Any) -> GameConfig:
         deal_set=deal_set,
         deal=deal,
         placement=placement,
+        agent_seats=agent_seats,
     )
 
 

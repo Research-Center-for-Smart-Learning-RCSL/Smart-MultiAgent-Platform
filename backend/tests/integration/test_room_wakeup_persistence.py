@@ -141,6 +141,25 @@ class TestBindingLayers:
             assert (await repo.list(room_a))[0].bubble_color is None
             await session.rollback()
 
+    async def test_a_role_change_takes_the_game_seat_away(self, sessionmaker, room_agent) -> None:
+        from contexts.conversation.domain.models import ChatroomAgentRole
+
+        room_a, _room_b, agent_id = room_agent
+        async with sessionmaker() as session:
+            repo = ChatroomAgentRepository(session)
+            assert await repo.set_plays_games(
+                chatroom_id=room_a, agent_id=agent_id, expected_role=ChatroomAgentRole.NORMAL, plays=True
+            )
+            assert await repo.plays_games(chatroom_id=room_a, agent_id=agent_id)
+            assert await repo.set_role(
+                chatroom_id=room_a,
+                agent_id=agent_id,
+                expected_role=ChatroomAgentRole.NORMAL,
+                role=ChatroomAgentRole.OBSERVER,
+            )
+            assert not await repo.plays_games(chatroom_id=room_a, agent_id=agent_id)
+            await session.rollback()
+
     async def test_a_new_binding_starts_empty_with_its_own_id(
         self, sessionmaker: async_sessionmaker[AsyncSession], room_agent
     ) -> None:

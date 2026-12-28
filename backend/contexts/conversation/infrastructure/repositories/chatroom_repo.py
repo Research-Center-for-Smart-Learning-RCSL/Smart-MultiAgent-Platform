@@ -452,6 +452,7 @@ class ChatroomAgentRepository:
                 may_write_canvas=bool(r.may_write_canvas),
                 wakeup=self._wakeup_state(r),
                 classroom_role=ClassroomRole(r.classroom_role),
+                plays_games=bool(r.plays_games),
             )
             for r in rows
         ]
@@ -558,6 +559,46 @@ class ChatroomAgentRepository:
         ).first()
         return (ChatroomAgentRole(row.role), ClassroomRole(row.classroom_role)) if row else None
 
+    async def set_plays_games(
+        self, *, chatroom_id: uuid.UUID, agent_id: uuid.UUID, expected_role: ChatroomAgentRole, plays: bool
+    ) -> bool:
+        """Write the game-seat switch ([R30.58]) while the binding role is still
+        ``expected_role``, so a concurrent role change cannot seat an observer."""
+        result = await self._db.execute(
+            t.chatroom_agents.update()
+            .where(
+                t.chatroom_agents.c.chatroom_id == chatroom_id,
+                t.chatroom_agents.c.agent_id == agent_id,
+                t.chatroom_agents.c.role == expected_role.value,
+            )
+            .values(plays_games=plays)
+        )
+        return bool(result.rowcount)
+
+    async def plays_games(self, *, chatroom_id: uuid.UUID, agent_id: uuid.UUID) -> bool:
+        row = (
+            await self._db.execute(
+                sa.select(t.chatroom_agents.c.plays_games).where(
+                    t.chatroom_agents.c.chatroom_id == chatroom_id, t.chatroom_agents.c.agent_id == agent_id
+                )
+            )
+        ).first()
+        return bool(row.plays_games) if row else False
+
+    async def game_players(self, chatroom_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
+        """The agents a game round in this room seats ([R30.58]): switched on and
+        not observers, in a stable order."""
+        rows = await self._db.execute(
+            sa.select(t.chatroom_agents.c.agent_id)
+            .where(
+                t.chatroom_agents.c.chatroom_id == chatroom_id,
+                t.chatroom_agents.c.plays_games.is_(True),
+                t.chatroom_agents.c.role != ChatroomAgentRole.OBSERVER.value,
+            )
+            .order_by(t.chatroom_agents.c.agent_id)
+        )
+        return tuple(r.agent_id for r in rows)
+
     async def classroom_binding(
         self, *, chatroom_id: uuid.UUID, classroom_role: ClassroomRole
     ) -> tuple[uuid.UUID, uuid.UUID] | None:
@@ -644,6 +685,9 @@ class ChatroomAgentRepository:
                 # [R34.01]: no classroom role fits both binding roles, and the 0110
                 # CHECK would refuse the row otherwise.
                 classroom_role=ClassroomRole.NONE.value,
+                # An observer never holds a game seat ([R30.58]), and a seat is the
+                # creator's choice for the binding as it was.
+                plays_games=False,
                 binding_id=sa.func.gen_random_uuid(),
                 wakeup_room_overrides={},
                 wakeup_runtime_overrides={},

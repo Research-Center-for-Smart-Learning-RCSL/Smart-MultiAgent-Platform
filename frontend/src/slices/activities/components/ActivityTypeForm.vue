@@ -341,14 +341,29 @@ watch(mcpAgentId, () => {
   if (!hydrating.value) mcpBindingId.value = ''
 })
 
-// The one game rule this form edits ([R30.50]). Game types are installed from a
-// course, not built here, so the switch exists only when editing a component game,
-// and the rest of the stored game config is sent back untouched.
+// The game rules this form edits: placement ([R30.50], component games only) and
+// agent seats ([R30.58], any game). Game types are installed from a course, not
+// built here, so the switches exist only when editing a game type, and the rest of
+// the stored game config is sent back untouched.
+const gameConfig = computed(() => props.editType?.game_config ?? null)
 const componentGame = computed(() => {
-  const game = props.editType?.game_config
+  const game = gameConfig.value
   return game && game.unit === 'component' ? game : null
 })
 const placement = ref(false)
+// [R30.58]: whether the room creator may seat agents in this type's rounds.
+const agentSeats = ref(false)
+
+// The stored game config with the two switches applied. Off is sent as absent,
+// which is how the server stores it.
+function withGameSwitches(game: Record<string, unknown>): Record<string, unknown> {
+  const { agent_seats: _stored, ...rest } = game
+  return {
+    ...rest,
+    ...(componentGame.value ? { placement: placement.value } : {}),
+    ...(agentSeats.value ? { agent_seats: true } : {}),
+  }
+}
 
 // Sync the form to the target row each time the modal opens (create -> empty
 // defaults, edit -> the row's disassembled fields). SchemaBuilder is remounted
@@ -362,6 +377,7 @@ watch(
     policyApplied.value = false
     resetForm({ values: applyPolicyDefaults(toFormValues(props.editType ?? null)) })
     placement.value = componentGame.value?.placement === true
+    agentSeats.value = gameConfig.value?.agent_seats === true
     void nextTick(() => {
       hydrating.value = false
     })
@@ -493,9 +509,13 @@ const onSubmit = handleSubmit((formValues) => {
     // group-submittable type individual-only on an unrelated rename, and bump
     // its version (a behavioural change) while a round is live.
     // Sent only when switched: the server keeps an omitted game config as stored.
-    const game = componentGame.value
+    const game = gameConfig.value
+    const placementChanged = componentGame.value !== null && (game?.placement === true) !== placement.value
+    const agentSeatsChanged = game !== null && (game.agent_seats === true) !== agentSeats.value
     const gameChange =
-      game && (game.placement === true) !== placement.value ? { game_config: { ...game, placement: placement.value } } : {}
+      game && (placementChanged || agentSeatsChanged)
+        ? { game_config: withGameSwitches(game) }
+        : {}
     updateMutation.mutate({ ...shared, group_config: props.editType.group_config ?? null, ...gameChange })
     return
   }
@@ -806,6 +826,20 @@ function onClose(): void {
           data-testid="type-game-placement"
         >
           {{ t('activities.typeForm.placementLabel') }}
+        </SCheckbox>
+      </SFormField>
+
+      <SFormField
+        v-if="gameConfig"
+        :label="t('activities.typeForm.agentSeats')"
+        name="game_agent_seats"
+        :help="t('activities.typeForm.agentSeatsHelp')"
+      >
+        <SCheckbox
+          v-model="agentSeats"
+          data-testid="type-game-agent-seats"
+        >
+          {{ t('activities.typeForm.agentSeatsLabel') }}
         </SCheckbox>
       </SFormField>
 

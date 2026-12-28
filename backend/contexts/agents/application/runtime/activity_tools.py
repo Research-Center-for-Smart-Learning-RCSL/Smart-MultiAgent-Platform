@@ -487,38 +487,21 @@ async def _audit_activity_tool(
 ) -> bool:
     """Record one delegated activity call on the ``mcp.tool_invoked`` trail.
 
-    Not ``builtin_tools._audit_tool_invoke``: that one takes the ``AgentTool`` row a
-    tool was built from and records its id and MCP reference, and these two tools
-    have no such row by design ([R30.37] Q-5). ``source`` says so explicitly, so a
-    reader of the trail is not left looking for a ``tool_id`` that never existed.
-
-    ``isolated=True`` for the reason every tool audit uses it: this shares the
-    turn's session, and a failed insert would abort the transaction the reply is
-    persisted in. The activation itself carries its own
-    ``activity.activation_started`` / ``_ended`` event, so a lost row here costs the
-    per-call record, not the record that the round happened.
+    These tools have no ``agent_tools`` row by design ([R30.37] Q-5). The activation
+    itself carries its own ``activity.activation_started`` / ``_ended`` event, so a
+    lost row here costs the per-call record, not the record that the round happened.
+    Lazily imported for the cycle reason above.
     """
-    try:
-        from shared_kernel import audit
+    from contexts.agents.application.runtime.builtin_tools import audit_grant_tool_call
 
-        return await audit.emit(
-            db,
-            audit.AuditEvent(
-                action="mcp.tool_invoked",
-                resource_type="agent",
-                resource_id=agent.id,
-                metadata={
-                    "tool": tool_name,
-                    "source": "activity_control_grant",
-                    "chatroom_id": str(chatroom_id),
-                    "ok": ok,
-                },
-            ),
-            isolated=True,
-        )
-    except Exception:
-        logger.error("Failed to write activity tool audit event", exc_info=True)
-        return False
+    return await audit_grant_tool_call(
+        db,
+        agent_id=agent.id,
+        tool_name=tool_name,
+        source="activity_control_grant",
+        chatroom_id=chatroom_id,
+        ok=ok,
+    )
 
 
 __all__ = [

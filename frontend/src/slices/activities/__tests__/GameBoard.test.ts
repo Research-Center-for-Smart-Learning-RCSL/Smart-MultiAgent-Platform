@@ -123,6 +123,22 @@ describe('what a seated player sees', () => {
     expect(waiting.get('[data-testid="game-rules"]').text()).not.toContain('Your turn')
   })
 
+  it('marks an agent seat in the seat list and on the turn line ([R30.58])', async () => {
+    const base = buildGameState({ seat: 2 })
+    getGameMock.mockResolvedValue({
+      ...base,
+      seats: base.seats.map((s) => (s.seat === 2 ? { ...s, subject_id: 'a_sa', is_guest: false, is_agent: true } : s)),
+    })
+    const w = await mountBoard({ participantNames: { ...NAMES, a_sa: 'Study Buddy' } })
+
+    expect(w.findAll('.game-board__seat-name').map((s) => s.text())).toEqual([
+      'Amy: 6 left',
+      'Bob (you): 4 left',
+      'Study Buddy (agent): 7 left',
+    ])
+    expect(w.get('[data-testid="game-turn"]').text()).toContain('Study Buddy (agent)')
+  })
+
   it('falls back to a numbered player for someone it has no name for', async () => {
     const w = await mountBoard({ participantNames: {} })
 

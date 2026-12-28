@@ -46,6 +46,7 @@ import GuestBansCard from '../components/GuestBansCard.vue'
 import AgentActivityControl from '../components/AgentActivityControl.vue'
 import AgentCanvasAccess from '../components/AgentCanvasAccess.vue'
 import AgentDraftAccess from '../components/AgentDraftAccess.vue'
+import AgentGameSeat from '../components/AgentGameSeat.vue'
 import AgentClassroomRole from '../components/AgentClassroomRole.vue'
 import AgentBubbleColorPicker from '../components/AgentBubbleColorPicker.vue'
 import RoomWakeupPanel from '../components/RoomWakeupPanel.vue'
@@ -136,6 +137,7 @@ const {
   onSetCanvasWriteAccess,
   onSetClassroomRole,
   onSetDraftAccess,
+  onSetGameSeat,
   onSetRole,
   onSetBubbleColor,
 } = useChatroomBindings(chatroomId, () => room.value, {
@@ -859,6 +861,13 @@ watchEffect(() => {
               :busy="bindingBusy"
               :disclosed="flags.disclose_drafts"
               @save="(granted) => onSetDraftAccess(agent.id, granted)"
+            />
+            <!-- Game seats ([R30.58]): creator-only, never for an observer. -->
+            <AgentGameSeat
+              v-if="isCreator && agent.role !== 'observer' && agent.plays_games !== undefined"
+              :agent="agent"
+              :busy="bindingBusy"
+              @save="(plays) => onSetGameSeat(agent.id, plays)"
             />
             <AgentCanvasAccess
               v-if="isCreator"

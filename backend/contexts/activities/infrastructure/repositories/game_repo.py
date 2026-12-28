@@ -31,6 +31,7 @@ from contexts.activities.domain.models import (
     ResearchExportGame,
     ResearchExportGameAttempt,
     ResearchExportGameMove,
+    SubjectKind,
 )
 from contexts.activities.infrastructure import tables as t
 from shared_kernel.auth.clients import now
@@ -47,11 +48,13 @@ _TYPES = t.activity_types
 
 @dataclass(frozen=True, slots=True)
 class Participant:
-    """One seat: the session that owns it and the person behind the session."""
+    """One seat: the session that owns it and the person or agent behind it."""
 
     session_id: uuid.UUID
     subject_id: uuid.UUID
     is_guest: bool
+    # A seated agent ([R30.58]); never also a guest.
+    is_agent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,7 +227,13 @@ class GameRepository:
             activation_id=game.activation_id,
             state=state,
             seats=tuple(
-                Participant(h.session_id, h.subject_user_id, h.subject_kind == "guest") for h in hands
+                Participant(
+                    h.session_id,
+                    h.subject_user_id,
+                    is_guest=h.subject_kind == SubjectKind.GUEST.value,
+                    is_agent=h.subject_kind == SubjectKind.AGENT.value,
+                )
+                for h in hands
             ),
             config=config,
             lexicon_version=game.lexicon_version,
@@ -431,9 +440,9 @@ class GameRepository:
                 sa.select(_MOVES).where(_MOVES.c.game_id.in_(game_ids)).order_by(_MOVES.c.game_id, _MOVES.c.n)
             )
         ).all()
-        seated: dict[uuid.UUID, dict[int, tuple[uuid.UUID, bool]]] = {}
+        seated: dict[uuid.UUID, dict[int, tuple[uuid.UUID, str]]] = {}
         for row in seat_rows:
-            seated.setdefault(row.game_id, {})[row.seat] = (row.subject_user_id, row.subject_kind == "guest")
+            seated.setdefault(row.game_id, {})[row.seat] = (row.subject_user_id, str(row.subject_kind))
         faces = {g.id: [str(v) for v in g.tiles] for g in games}
         moves: dict[uuid.UUID, list[ResearchExportGameMove]] = {}
         for m in move_rows:
@@ -480,7 +489,7 @@ class GameRepository:
                 )
             )
 
-        def seats_of(game_id: uuid.UUID) -> tuple[tuple[uuid.UUID, bool] | None, ...]:
+        def seats_of(game_id: uuid.UUID) -> tuple[tuple[uuid.UUID, str] | None, ...]:
             # Indexed by seat number: a hand erased with its person leaves a gap that
             # reads as unknown, instead of shifting every later seat onto the wrong person.
             known = seated.get(game_id, {})

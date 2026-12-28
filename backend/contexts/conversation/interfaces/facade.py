@@ -965,6 +965,35 @@ class ConversationFacade:
             request_id=request_id,
         )
 
+    async def set_agent_game_seat(
+        self,
+        *,
+        chatroom_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        plays: bool,
+        actor_user_id: uuid.UUID,
+        actor_ip: str | None,
+        request_id: uuid.UUID | None = None,
+    ) -> Literal["written", "unchanged", "not_bound", "observer"]:
+        """Seat or unseat a bound agent in game rounds ([R30.58]).
+
+        The caller owns commit and the room-creator check.
+        """
+        from contexts.conversation.application.chatroom_service import ChatroomService
+
+        return await ChatroomService(self._db).set_agent_game_seat(
+            chatroom_id=chatroom_id,
+            agent_id=agent_id,
+            plays=plays,
+            actor_user_id=actor_user_id,
+            actor_ip=actor_ip,
+            request_id=request_id,
+        )
+
+    async def game_player_agents(self, chatroom_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
+        """The bound agents a game round in this room seats ([R30.58])."""
+        return await self._room_agents.game_players(chatroom_id)
+
     async def set_agent_draft_grant(
         self,
         *,

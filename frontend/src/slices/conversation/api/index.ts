@@ -234,6 +234,8 @@ export interface BoundAgentRef {
   activity_type_allowlist?: string[]
   // Live draft reading ([R32.03]), creator-only on the same terms again.
   may_read_drafts?: boolean
+  // Game seats ([R30.58]), creator-only.
+  plays_games?: boolean
   may_read_canvas?: boolean
   may_write_canvas?: boolean
   // [R34.01], creator-only.
@@ -259,6 +261,7 @@ export async function listChatroomAgents(
     ...(r.bubble_color ? { bubble_color: r.bubble_color } : {}),
     ...(r.name ? { name: r.name } : {}),
     ...(r.role ? { role: r.role } : {}),
+    ...(r.plays_games != null ? { plays_games: r.plays_games } : {}),
     ...(r.may_control_activities != null
       ? { may_control_activities: r.may_control_activities }
       : {}),
@@ -315,6 +318,20 @@ export async function setChatroomAgentDraftAccess(
       requestBody: { granted },
     },
   )
+}
+
+/** Seat or unseat one bound agent in this room's game rounds ([R30.58]).
+ *  Creator-only server-side; refused for an observer binding. */
+export async function setChatroomAgentGameSeat(
+  chatroomId: string,
+  agentId: string,
+  playsGames: boolean,
+): Promise<void> {
+  await ChatroomsService.patchChatroomAgentGameSeatApiChatroomsChatroomIdAgentsAgentIdGameSeatPatch({
+    chatroomId,
+    agentId,
+    requestBody: { plays_games: playsGames },
+  })
 }
 
 export type ClassroomRole = 'none' | 'teacher' | 'peer' | 'analyst'

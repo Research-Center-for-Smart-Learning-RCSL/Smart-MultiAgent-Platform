@@ -25,7 +25,7 @@ from app.api.v1.deps import (
     is_project_owner_or_admin,
 )
 from app.wiring.alert_reactions import AlertActionKind, record_alert_reaction
-from app.wiring.platform_wakes import dispatch_all_submitted, dispatch_submission_received
+from app.wiring.platform_wakes import dispatch_all_submitted, dispatch_game_turn, dispatch_submission_received
 from contexts.activities.domain.creativity_judge import JudgeStatus
 from contexts.activities.domain.errors import (
     CreativityScoringInvalid,
@@ -1030,6 +1030,8 @@ async def start_activity_activation(
     await dispatch_activation_started(
         activation, activity_type, initiating_agent=initiating_agent, notice=started.notice
     )
+    # A game may deal the first turn to a seated agent ([R30.58]).
+    await dispatch_game_turn(db, chatroom_id)
     return _activation_out(activation, activity_type, initiating_agent=initiating_agent)
 
 

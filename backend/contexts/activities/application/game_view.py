@@ -2,11 +2,12 @@
 
 The one place that decides which tiles leave the server. Hands are open to the
 room: a participant's read carries every seat's tiles, since the game is
-cooperative and players were typing their racks into the chat anyway. Agents are
-the exception, and their view (``show_hands=False``, the default) carries counts
-only. The pile is always a count. Anything that needs another view (the research
-export, the agent state block) is built from these types or from the move log, never
-from a stored hand, so a leak has one place to be looked for.
+cooperative and players were typing their racks into the chat anyway. Agents
+reading the room see them too ([R30.52], decided with agent seats in phase 4); a
+view built with ``show_hands=False`` carries counts only. The pile is always a
+count. Anything that needs another view (the research export, the agent state
+block) is built from these types or from the move log, never from a stored hand, so
+a leak has one place to be looked for.
 
 Two exceptions, both tiles a player chose to put on the table ([R30.52]): the
 arrangement the player on turn is staging, shown while its version and seat still
@@ -38,8 +39,10 @@ class SeatView:
     subject_id: uuid.UUID
     is_guest: bool
     rack_count: int
-    #: The seat's tiles; None in a view built for an agent.
+    #: The seat's tiles; None in a view built without hands.
     tiles: tuple[TileView, ...] | None = None
+    #: A seated agent ([R30.58]).
+    is_agent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,8 +148,8 @@ def build_view(
 ) -> GameView:
     """The view of ``viewer_subject_id``; the keyword parts are filled only when given.
 
-    The agent block's reader passes none of them, which is how neither a staged
-    arrangement nor another seat's tiles ever reach an agent.
+    The agent block's reader passes no staging, which is how a staged arrangement
+    never reaches an agent.
     """
     state = stored.state
 
@@ -224,6 +227,7 @@ def build_view(
                 p.is_guest,
                 len(state.hands[i]),
                 tuple(face(t) for t in state.hands[i]) if show_hands else None,
+                is_agent=p.is_agent,
             )
             for i, p in enumerate(stored.seats)
         ),

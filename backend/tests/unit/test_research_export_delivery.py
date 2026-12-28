@@ -529,7 +529,7 @@ async def test_the_games_of_the_workspace_reach_the_builder(worker: dict[str, An
     from contexts.activities.domain.models import ResearchExportGame, ResearchExportGameMove
 
     created = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
-    seat = (uuid.uuid4(), True)
+    seat = (uuid.uuid4(), "guest")
     worker["games"] = [
         ResearchExportGame(
             chatroom_id=uuid.uuid4(),
@@ -596,7 +596,7 @@ async def test_penalties_deals_and_refused_plays_reach_the_builder(worker: dict[
             lexicon_version="parts-3",
             created_at=created,
             finished_at=None,
-            seats=(None, (uuid.uuid4(), False)),
+            seats=(None, (uuid.uuid4(), "user")),
             moves=(
                 ResearchExportGameMove(
                     n=1,

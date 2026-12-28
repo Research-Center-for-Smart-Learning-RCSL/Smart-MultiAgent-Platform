@@ -123,6 +123,7 @@ class GameService:
         deals: DealSetProvider | None = None,
         staging: StagingStore | None = None,
         roster_source: Callable[[uuid.UUID], Awaitable[frozenset[uuid.UUID] | None]] | None = None,
+        agent_players: Callable[[uuid.UUID], Awaitable[Sequence[uuid.UUID]]] | None = None,
     ) -> None:
         self._db = db
         self._repo = GameRepository(db)
@@ -133,7 +134,9 @@ class GameService:
         self._lexicons = lexicons or SHARED_LEXICONS
         self._deals = deals or SHARED_DEALS
         self._staging: StagingStore = staging or GameStagingStore()
-        self._roster_source = roster_source or PlatformActivityEvents(db).connected_participants
+        events = PlatformActivityEvents(db)
+        self._roster_source = roster_source or events.connected_participants
+        self._agent_players = agent_players or events.game_player_agents
 
     async def start_for_activation(
         self, *, activation: ActivityActivation, activity_type: ActivityType
@@ -145,7 +148,7 @@ class GameService:
             raise LexiconUnplaced(
                 f"lexicon pack {config.lexicon!r} records no structures to judge placement by"
             )
-        roster = await self._roster(activation.chatroom_id)
+        roster = await self._roster(activation.chatroom_id, agent_seats=config.agent_seats)
         seed = secrets.randbits(63)
         # With a fixed deal the shuffle is what assigns its racks to people at random.
         random.Random(seed).shuffle(roster)  # noqa: S311 - seat order, not a security boundary
@@ -163,7 +166,10 @@ class GameService:
                 seed=seed,
             )
         state = start_game(rules=rules, tiles=deal.tiles, hands=deal.hands, pile=deal.pile, now=now())
-        sessions = [await self._sessions.ensure_session(activation, subject) for subject in roster]
+        sessions = [
+            await self._sessions.ensure_session(activation, subject, is_agent=is_agent)
+            for subject, is_agent in roster
+        ]
         await self._repo.create(
             activation_id=activation.id,
             state=state,
@@ -184,6 +190,7 @@ class GameService:
                 metadata={
                     "chatroom_id": str(activation.chatroom_id),
                     "seats": str(len(roster)),
+                    "agent_seats": str(sum(1 for _subject, is_agent in roster if is_agent)),
                     "tiles": str(len(deal.tiles)),
                     "lexicon_version": lexicon.version,
                     **deal_metadata,
@@ -220,7 +227,8 @@ class GameService:
         if stored is None:
             return None
         recent = await self._repo.recent_moves(stored.id, limit=RECENT_MOVES)
-        return build_view(stored, None, recent=recent)
+        # Every hand, as human readers see them ([R30.52]); never the staging.
+        return build_view(stored, None, recent=recent, show_hands=True)
 
     async def read(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameRead:
         """The game as ``viewer_subject_id`` may see it, resolving any time that has passed."""
@@ -340,15 +348,27 @@ class GameService:
         outcome = draw(state, seat=seat, base_version=base_version, now=now())
         return await self._commit_turn(stored, outcome.state, (*moves, outcome.move), subject_id, activation)
 
-    async def _roster(self, chatroom_id: uuid.UUID) -> list[uuid.UUID]:
+    async def _roster(self, chatroom_id: uuid.UUID, *, agent_seats: bool) -> list[tuple[uuid.UUID, bool]]:
+        """``(subject, is_agent)`` per seat before the shuffle ([R30.51], [R30.58]).
+
+        Seated agents count toward the seat total; at least one human must play
+        alongside them, and without them the long-standing two-human minimum holds.
+        """
         connected = await self._roster_source(chatroom_id)
         if connected is None:
             raise GameRosterInvalid("who is connected to the room cannot be determined right now")
-        if not MIN_SEATS <= len(connected) <= MAX_SEATS:
+        agents = (
+            [a for a in await self._agent_players(chatroom_id) if a not in connected] if agent_seats else []
+        )
+        total = len(connected) + len(agents)
+        if agents and not connected:
+            raise GameRosterInvalid("a game with agent players needs at least one connected participant")
+        if not MIN_SEATS <= total <= MAX_SEATS:
+            found = f"{len(connected)} found" + (f" and {len(agents)} agent players" if agents else "")
             raise GameRosterInvalid(
-                f"a game needs {MIN_SEATS} to {MAX_SEATS} connected participants, {len(connected)} found"
+                f"a game needs {MIN_SEATS} to {MAX_SEATS} connected participants, {found}"
             )
-        return sorted(connected)
+        return [(subject, False) for subject in sorted(connected)] + [(agent, True) for agent in agents]
 
     async def _lock_current(self, chatroom_id: uuid.UUID) -> tuple[ActivityActivation, StoredGame]:
         # Activation before game: the order submissions and proposals take.
@@ -474,6 +494,7 @@ class GameService:
                 chatroom_id=activation.chatroom_id,
                 producer_user_id=seat.subject_id,
                 producer_is_guest=seat.is_guest,
+                producer_is_agent=seat.is_agent,
                 payload=dict(build_turn_payload(move)),
             )
 

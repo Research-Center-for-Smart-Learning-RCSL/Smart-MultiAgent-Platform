@@ -153,6 +153,9 @@ BUILTIN_TOOL_NAMES: frozenset[str] = frozenset(
         # The teacher's review of a held peer reply ([R34.06]); offered only on the
         # headless review turn.
         "review_peer_reply",
+        # A seated agent's game move ([R30.58]); sourced from the game seat.
+        "play_game_tiles",
+        "draw_game_tile",
     }
 )
 

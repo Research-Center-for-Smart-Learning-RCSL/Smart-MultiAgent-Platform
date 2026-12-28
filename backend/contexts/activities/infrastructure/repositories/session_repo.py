@@ -59,6 +59,7 @@ def _row_to_session(row: object) -> ActivitySession:
         completed_at=row.completed_at,  # type: ignore[attr-defined]
         subject_member_group_id=row.subject_member_group_id,  # type: ignore[attr-defined]
         subject_is_guest=row.subject_kind == SubjectKind.GUEST.value,  # type: ignore[attr-defined]
+        subject_is_agent=row.subject_kind == SubjectKind.AGENT.value,  # type: ignore[attr-defined]
         group_kind=GroupKind(row.group_kind),  # type: ignore[attr-defined]
     )
 
@@ -96,6 +97,8 @@ class ActivitySessionRepository:
                     sa.and_(
                         t.activity_sessions.c.activation_id.in_(list(activation_ids)),
                         subject_id.is_not(None),
+                        # The dashboard's subjects are students; a seated agent is none ([R30.58]).
+                        t.activity_sessions.c.subject_kind != SubjectKind.AGENT.value,
                     )
                 )
                 .distinct()
@@ -195,6 +198,7 @@ class ActivitySessionRepository:
         subject_user_id: uuid.UUID,
         activation_id: uuid.UUID,
         subject_is_guest: bool = False,
+        subject_is_agent: bool = False,
     ) -> uuid.UUID | None:
         """Open a session for one round, or ``None`` if a concurrent open won.
 
@@ -202,7 +206,10 @@ class ActivitySessionRepository:
         the losing side of a two-concurrent-first-submissions race a no-op; the
         caller then re-selects the winner via :meth:`get_for_activation`.
         """
-        kind = SubjectKind.GUEST if subject_is_guest else SubjectKind.USER
+        if subject_is_agent:
+            kind = SubjectKind.AGENT
+        else:
+            kind = SubjectKind.GUEST if subject_is_guest else SubjectKind.USER
         result = await self._db.execute(
             pg_insert(t.activity_sessions)
             .values(
@@ -294,7 +301,11 @@ class ActivitySessionRepository:
                     .filter(t.activity_sessions.c.completed_at.is_not(None))
                     .label("completed"),
                     sa.func.count().filter(t.activity_sessions.c.completed_at.is_(None)).label("in_progress"),
-                ).where(t.activity_sessions.c.activation_id == activation_id)
+                ).where(
+                    t.activity_sessions.c.activation_id == activation_id,
+                    # A seated agent never finishes a session the way a participant does ([R30.58]).
+                    t.activity_sessions.c.subject_kind != SubjectKind.AGENT.value,
+                )
             )
         ).one()
         return int(row.completed), int(row.in_progress)

@@ -83,6 +83,12 @@ class PlatformActivityEvents:
             return None
         return frozenset(u for u in (*snapshot.user_ids, *reconnecting) if u != room.created_by_user_id)
 
+    async def game_player_agents(self, chatroom_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
+        """The bound agents the room creator seated in game rounds ([R30.58])."""
+        from contexts.conversation.interfaces.facade import ConversationFacade
+
+        return await ConversationFacade(self._db).game_player_agents(chatroom_id)
+
     async def connected_progress(
         self, chatroom_id: uuid.UUID, activation: ActivityActivation
     ) -> ConnectedProgress | None:

@@ -368,6 +368,19 @@ async def check_all_submitted(ctx: dict[str, Any], chatroom_id: str) -> str:
     return "checked"
 
 
+async def check_game_turn(ctx: dict[str, Any], chatroom_id: str) -> str:
+    """[R30.58]: wake the seated agent whose game turn a turn-engine write started.
+
+    The routes call ``platform_wakes.dispatch_game_turn`` directly; a context cannot
+    import the wiring, so an agent's own move and a round an agent started reach it
+    through this job. Idempotent: the wake is keyed by game version."""
+    _ = ctx
+    from app.wiring import platform_wakes
+
+    queued = await platform_wakes.check_game_turn(uuid.UUID(chatroom_id))
+    return "woke" if queued else "none"
+
+
 async def submission_received_wake(
     ctx: dict[str, Any], chatroom_id: str, activation_id: str, window_started_at: str
 ) -> str:

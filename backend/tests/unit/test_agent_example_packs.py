@@ -176,6 +176,40 @@ class TestShippedPackContent:
         assert "部件對了但位置不對，跟組不成字一樣會被退回並罰抽" in prompt
         assert "`(left-right)` 或 `(top-bottom)`" in prompt
 
+    @pytest.mark.parametrize("key", ["ta-rummy-teacher", "sa-rummy-peer", "aa-rummy-analyst"])
+    def test_every_rummy_agent_knows_hands_are_open_to_it(self, key: str) -> None:
+        """Phase 4 ([R30.52], [R30.58]): the state block lists every seat's tiles to
+        an agent, written face#id, with the reader's own seat marked."""
+        prompt = {a.key: a for _, a in SHIPPED_AGENTS}[key].system_prompt
+
+        assert "手牌全員公開，你也看得到" in prompt
+        assert "「字#編號」" in prompt
+        assert "`(you)`" in prompt
+        assert "你看不到任何人的手牌" not in prompt
+
+    def test_the_rummy_peer_knows_its_seat_and_that_its_move_is_a_proposal(self) -> None:
+        prompt = {a.key: a for _, a in SHIPPED_AGENTS}["sa-rummy-peer"].system_prompt
+
+        assert "play_game_tiles" in prompt
+        assert "draw_game_tile" in prompt
+        assert "你的出牌是提案：教師代理會先確認" in prompt
+        assert "不過你沒有座位，不能出牌" not in prompt
+
+    def test_the_rummy_teacher_reviews_the_peers_move_without_deferring(self) -> None:
+        prompt = {a.key: a for _, a in SHIPPED_AGENTS}["ta-rummy-teacher"].system_prompt
+
+        assert "<步驟5 審核同儕代理的出牌>" in prompt
+        assert "遊戲進行中不要 defer" in prompt
+        assert "入座的代理也算一位" in prompt
+
+    def test_the_rummy_course_types_allow_agent_seats(self) -> None:
+        from contexts.activities.domain.game import parse_game_config
+        from contexts.activities.infrastructure.examples.catalogue import load_course
+
+        for activity_type in load_course("chinese-rummy").activity_types:
+            assert activity_type.game_config is not None
+            assert parse_game_config(activity_type.game_config).agent_seats is True
+
     def test_no_pack_ships_call_only(self) -> None:
         """`call_only` also widens A2A: `a2a_scope.evaluate` lets any a2a-enabled
         agent in the project call a call_only agent with no shared context. An

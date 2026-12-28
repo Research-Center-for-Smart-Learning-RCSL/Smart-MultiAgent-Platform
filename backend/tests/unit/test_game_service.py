@@ -91,10 +91,15 @@ class _Lexicons:
 class _Sessions:
     def __init__(self) -> None:
         self.subject_of: dict[uuid.UUID, uuid.UUID] = {}
+        self.agents: set[uuid.UUID] = set()
 
-    async def ensure_session(self, activation: Any, subject_user_id: uuid.UUID) -> Any:
+    async def ensure_session(
+        self, activation: Any, subject_user_id: uuid.UUID, *, is_agent: bool = False
+    ) -> Any:
         session_id = uuid.uuid4()
         self.subject_of[session_id] = subject_user_id
+        if is_agent:
+            self.agents.add(subject_user_id)
         return SimpleNamespace(id=session_id)
 
 
@@ -139,7 +144,15 @@ class _Repo:
     async def create(  # type: ignore[no-untyped-def]
         self, *, activation_id, state, session_ids, config, lexicon_version, seed, deal_set=None, deal=None
     ) -> uuid.UUID:
-        seats = tuple(Participant(s, self._sessions.subject_of[s], False) for s in session_ids)
+        seats = tuple(
+            Participant(
+                s,
+                self._sessions.subject_of[s],
+                False,
+                is_agent=self._sessions.subject_of[s] in self._sessions.agents,
+            )
+            for s in session_ids
+        )
         self.game = StoredGame(
             id=uuid.uuid4(),
             activation_id=activation_id,
@@ -246,8 +259,15 @@ def _activation(**over: Any) -> ActivityActivation:
 
 
 class _World:
-    def __init__(self, roster: Any, lexicon: PackLexicon | Exception, activation: ActivityActivation) -> None:
+    def __init__(
+        self,
+        roster: Any,
+        lexicon: PackLexicon | Exception,
+        activation: ActivityActivation,
+        agents: tuple[uuid.UUID, ...] = (),
+    ) -> None:
         self.roster = roster
+        self.agents = agents
         self.activation = activation
         self.sessions = _Sessions()
         self.types = _Types()
@@ -260,12 +280,16 @@ class _World:
         async def roster_source(chatroom_id: uuid.UUID) -> Any:
             return self.roster
 
+        async def agent_players(chatroom_id: uuid.UUID) -> Any:
+            return list(self.agents)
+
         self.staging = _Staging()
         self.service = GameService(
             AsyncMock(),
             lexicons=_Lexicons(lexicon),
             staging=self.staging,
             roster_source=roster_source,
+            agent_players=agent_players,
         )
         self.service._repo = self.repo  # type: ignore[assignment]
         self.service._activations = self.activations  # type: ignore[assignment]
@@ -356,6 +380,69 @@ class TestStart:
             await world.service.start_for_activation(activation=world.activation, activity_type=_game_type())
         assert world.repo.game is None
 
+    async def test_an_allowed_agent_takes_a_seat_beside_the_people(self, lexicon: PackLexicon) -> None:
+        agent = uuid.UUID(int=900)
+        world = _World(_people(2), lexicon, _activation(), agents=(agent,))
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.start_for_activation(
+                activation=world.activation, activity_type=_game_type(agent_seats=True)
+            )
+        game = world.repo.game
+        assert game is not None
+        assert {p.subject_id for p in game.seats} == {*_people(2), agent}
+        assert [p.subject_id for p in game.seats if p.is_agent] == [agent]
+        assert world.sessions.agents == {agent}
+
+    async def test_a_type_without_agent_seats_seats_no_agent(self, lexicon: PackLexicon) -> None:
+        world = _World(_people(3), lexicon, _activation(), agents=(uuid.UUID(int=900),))
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.start_for_activation(activation=world.activation, activity_type=_game_type())
+        game = world.repo.game
+        assert game is not None
+        assert {p.subject_id for p in game.seats} == _people(3)
+        assert not any(p.is_agent for p in game.seats)
+
+    async def test_one_person_may_play_with_agents(self, lexicon: PackLexicon) -> None:
+        agents = (uuid.UUID(int=900), uuid.UUID(int=901))
+        world = _World(_people(1), lexicon, _activation(), agents=agents)
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.start_for_activation(
+                activation=world.activation, activity_type=_game_type(agent_seats=True)
+            )
+        assert world.repo.game is not None
+        assert len(world.repo.game.seats) == 3
+
+    async def test_agents_alone_cannot_play(self, lexicon: PackLexicon) -> None:
+        agents = (uuid.UUID(int=900), uuid.UUID(int=901), uuid.UUID(int=902))
+        world = _World(frozenset(), lexicon, _activation(), agents=agents)
+        with patch(_AUDIT, new=AsyncMock()), pytest.raises(GameRosterInvalid):
+            await world.service.start_for_activation(
+                activation=world.activation, activity_type=_game_type(agent_seats=True)
+            )
+        assert world.repo.game is None
+
+    async def test_an_agent_seat_turn_is_recorded_as_the_agents(self, lexicon: PackLexicon) -> None:
+        agent = uuid.UUID(int=900)
+        world = _World(_people(2), lexicon, _activation(), agents=(agent,))
+        with patch(_AUDIT, new=AsyncMock()), patch.object(gs, "now", return_value=_T0):
+            await world.service.start_for_activation(
+                activation=world.activation, activity_type=_game_type(agent_seats=True)
+            )
+        game = world.repo.game
+        assert game is not None
+        while _mover(world) != agent:
+            mover = _mover(world)
+            with patch.object(gs, "now", return_value=_T0):
+                await world.service.draw(
+                    chatroom_id=_CHATROOM, subject_id=mover, base_version=world.repo.game.state.version
+                )
+        with patch.object(gs, "now", return_value=_T0):
+            await world.service.draw(
+                chatroom_id=_CHATROOM, subject_id=agent, base_version=world.repo.game.state.version
+            )
+        last = world.submissions.recorded[-1]
+        assert (last["producer_user_id"], last["producer_is_agent"]) == (agent, True)
+
     async def test_a_missing_lexicon_fails_the_start_and_creates_nothing(self) -> None:
         world = _World(_people(3), LexiconUnavailable("no lexicon directory"), _activation())
         with patch(_AUDIT, new=AsyncMock()), pytest.raises(LexiconUnavailable):
@@ -419,16 +506,23 @@ class TestView:
         )
         assert not shown & set(game.state.pile)
 
-    async def test_an_agent_is_shown_counts_and_never_a_tile_of_a_hand(self, lexicon: PackLexicon) -> None:
+    async def test_an_agent_is_shown_every_hand_and_never_the_pile_or_staging(
+        self, lexicon: PackLexicon
+    ) -> None:
+        """[R30.52] as amended in phase 4: agents read hands as people do."""
         world = await _started(lexicon, 3)
         game = world.repo.game
         assert game is not None
         with patch.object(gs, "now", return_value=_T0):
             peeked = await world.service.peek(chatroom_id=_CHATROOM)
         assert peeked is not None
-        assert [s.tiles for s in peeked.seats] == [None, None, None]
+        assert [tuple(t.id for t in s.tiles or ()) for s in peeked.seats] == [
+            tuple(hand) for hand in game.state.hands
+        ]
         assert peeked.my_rack is None
-        assert [s.rack_count for s in peeked.seats] == [5, 5, 5]
+        assert peeked.staging is None
+        shown = {t.id for s in peeked.seats for t in s.tiles or ()} | {t.id for s in peeked.table for t in s}
+        assert not shown & set(game.state.pile)
 
     async def test_an_agent_is_told_how_long_the_table_has_gone_without_a_play(
         self, lexicon: PackLexicon

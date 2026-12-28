@@ -186,6 +186,8 @@ class AgentRef(BaseModel):
     bubble_color: ChatroomAgentBubbleColor | None = None
     # [R34.01], creator-only and response-side only, like the grants above.
     classroom_role: Literal["none", "teacher", "peer", "analyst"] | None = None
+    # [R30.58], creator-only and response-side only; set through its own route.
+    plays_games: bool | None = None
 
 
 class AgentRolePatchIn(BaseModel):
@@ -199,6 +201,12 @@ class AgentClassroomRoleIn(BaseModel):
 class AgentAppearanceIn(BaseModel):
     # Required with no default, so clearing is an explicit `null`, never an omitted field.
     bubble_color: ChatroomAgentBubbleColor | None
+
+
+class AgentGameSeatIn(BaseModel):
+    """Seat or unseat one bound agent in this room's game rounds ([R30.58])."""
+
+    plays_games: bool
 
 
 class AgentDraftAccessIn(BaseModel):
@@ -802,6 +810,7 @@ async def list_chatroom_agents(
             may_read_canvas=r.may_read_canvas if creator else None,
             may_write_canvas=r.may_write_canvas if creator else None,
             classroom_role=r.classroom_role.value if creator else None,
+            plays_games=r.plays_games if creator else None,
         )
         for r in rows
     ]
@@ -1084,6 +1093,45 @@ async def patch_chatroom_agent_activity_control(
         room_visible=False,
         creator_user_id=access.chatroom.created_by_user_id,
     )
+
+
+@chatroom_router.patch(
+    "/{chatroom_id}/agents/{agent_id}/game-seat",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+)
+async def patch_chatroom_agent_game_seat(
+    body: AgentGameSeatIn,
+    chatroom_id: uuid.UUID = Path(...),
+    agent_id: uuid.UUID = Path(...),
+    ctx: RequestContext = Depends(current_context),
+    principal: Principal = Depends(current_principal),
+    db: AsyncSession = Depends(db_session),
+) -> None:
+    """Seat a bound agent in this room's game rounds ([R30.58]).
+
+    Creator-gated like every other decision about this room's bindings. Its own
+    route, like ``draft-access``, so the audit trail carries one action per
+    decision. A round already running keeps its roster.
+    """
+    access = await resolve_room_access(db, principal=principal, chatroom_id=chatroom_id)
+    ensure_room_creator(access, principal=principal)
+    result = await ConversationFacade(db).set_agent_game_seat(
+        chatroom_id=chatroom_id,
+        agent_id=agent_id,
+        plays=body.plays_games,
+        actor_user_id=principal.user_id,
+        actor_ip=ctx.actor_ip,
+        request_id=ctx.request_id,
+    )
+    if result == "not_bound":
+        raise HTTPException(status_code=404, detail="agent is not bound to this chatroom")
+    if result == "observer":
+        raise HTTPException(status_code=422, detail="an observer binding cannot take a game seat")
+    if result == "written":
+        await _emit_chatroom_updated(
+            db, chatroom_id, room_visible=False, creator_user_id=access.chatroom.created_by_user_id
+        )
 
 
 @chatroom_router.patch(

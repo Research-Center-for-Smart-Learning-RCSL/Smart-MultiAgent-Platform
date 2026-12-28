@@ -319,6 +319,7 @@ class SubmissionService:
         producer_user_id: uuid.UUID,
         producer_is_guest: bool,
         payload: dict[str, object],
+        producer_is_agent: bool = False,
     ) -> uuid.UUID:
         """Record one committed game turn as a submission in the acting seat's session.
 
@@ -351,6 +352,7 @@ class SubmissionService:
             validated_at=verdict.validated_at,
             agent_digest=build_agent_digest(payload=dict(payload), detail=verdict.detail),
             producer_is_guest=producer_is_guest,
+            producer_is_agent=producer_is_agent,
             type_version=activity_type.version,
         )
 

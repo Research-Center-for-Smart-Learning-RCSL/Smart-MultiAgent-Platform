@@ -37,6 +37,16 @@ from contexts.agents.application import context as ctxmod
 from contexts.agents.application.mcp_ports import SandboxRunner
 from contexts.agents.application.runtime import model_attachments as mattach
 from contexts.agents.application.runtime import transcript as tx
+from contexts.agents.application.runtime.game_tools import (
+    GAME_MOVE_METADATA_KEY,
+    GAME_TOOL_NAMES,
+    GameProposal,
+    build_game_tools,
+    describe_proposal,
+    enqueue_game_turn_check,
+    play_proposal,
+    resolve_game_seat,
+)
 from contexts.agents.application.runtime.observation_blocks import serialise_blocks
 from contexts.agents.application.runtime.participant_facts import (
     CODE_PREFIX_TOKENS,
@@ -627,6 +637,7 @@ _WAKE_REASONS: Mapping[str, str] = {
     "activity_deadline": "the activity's time limit",
     "all_submitted": "every connected participant having submitted",
     "submission_received": "new activity submissions",
+    "game_turn": "your turn in the game",
 }
 
 
@@ -2341,6 +2352,22 @@ class TurnEngine:
             _log.warning("agent tool assembly failed for agent %s", agent.id, exc_info=True)
             return []
 
+    async def _game_tools(
+        self,
+        agent: Agent,
+        chatroom_id: uuid.UUID,
+        *,
+        is_peer: bool,
+        proposal_sink: list[GameProposal],
+    ) -> list[Tool]:
+        """The play and draw tools while this agent holds the game turn ([R30.58])."""
+        seat = await resolve_game_seat(self._db, chatroom_id=chatroom_id, agent_id=agent.id)
+        if seat is None:
+            return []
+        return build_game_tools(
+            self._db, agent=agent, seat=seat, propose_only=is_peer, proposal_sink=proposal_sink
+        )
+
     async def _drain_activation_events(
         self, agent: Agent, activation_events: list[dict[str, Any]], *, is_observer: bool
     ) -> None:
@@ -2382,6 +2409,8 @@ class TurnEngine:
                     initiating_agent=initiator,
                     notice=event.get("notice"),
                 )
+                # A game may deal the first turn to a seated agent ([R30.58]).
+                await enqueue_game_turn_check(event["activation"].chatroom_id)
             elif event.get("kind") == EVENT_ENDED:
                 await dispatch_activation_ended(
                     event["chatroom_id"], event["activation_id"], notice=event.get("notice")
@@ -3436,6 +3465,13 @@ class TurnEngine:
                 told_sink=told_rejections,
             )
             extra_tools = extra_tools + notice_tools
+            # [R30.58]: a seated agent's move. A peer's records a proposal for the
+            # teacher's review instead of writing ([R34.06]).
+            game_proposals: list[GameProposal] = []
+            if not is_observer:
+                extra_tools = extra_tools + await self._game_tools(
+                    agent, chatroom_id, is_peer=is_peer, proposal_sink=game_proposals
+                )
             if notice_block:
                 notify_block = f"{notify_block}\n\n{notice_block}" if notify_block else notice_block
             # Resolved once and shared by both consumers below so they see the
@@ -3477,7 +3513,7 @@ class TurnEngine:
             # its own transcript window can place. The creator's are never shown.
             joins = [(who, at) for who, at in await self._recent_joins(chatroom_id) if who != creator_id]
             activity_block = await self._activity_context(chatroom_id, guests=guests)
-            activity_state = await self._activity_state(chatroom_id)
+            activity_state = await self._activity_state(chatroom_id, reader_id=agent.id)
             canvas_block = await self._canvas_context(chatroom_id, agent_id=agent.id)
             skills_note = SkillsFacade.render_index(bound_skills.skills)
             # AC-19 / [R31.17]: the tool appends one entry per served body read, and the
@@ -3495,7 +3531,7 @@ class TurnEngine:
             )
             if is_peer:
                 # Q-8: a write would commit before the teacher could reject the reply.
-                registry = registry.restricted_to(READ_ONLY_TOOL_NAMES)
+                registry = registry.restricted_to(READ_ONLY_TOOL_NAMES | GAME_TOOL_NAMES)
             # The room channel still carries thinking and finished; a held peer's
             # tokens and tool events must not reach it before the decision.
             stream_room = None if is_peer else room
@@ -4017,6 +4053,9 @@ class TurnEngine:
                 # tree (Q-21), so `version` answers which row was read and only the hash
                 # answers which bytes ran.
                 reply_meta["skill_reads"] = [r.to_dict() for r in skill_reads]
+            if game_proposals:
+                # Played only when the teacher agent approves or modifies the reply.
+                reply_meta[GAME_MOVE_METADATA_KEY] = game_proposals[0].to_metadata()
 
             if is_observer:
                 # R28.03: observer output is an observation, never a message —
@@ -4530,11 +4569,15 @@ class TurnEngine:
             messages.append(notice)
         if messages and messages[0].get("role") == "assistant":
             messages.insert(0, {"role": "user", "content": _HISTORY_RESUME_NOTE})
+        proposal = GameProposal.from_metadata(review.reply_metadata.get(GAME_MOVE_METADATA_KEY))
+        proposed_move = await self._proposed_move_text(chatroom_id, proposal)
         system_text = "\n\n".join(
             [
                 teacher.system_prompt or "",
                 *_summary_blocks(history),
-                render_review_block(review, peer_name=peer.name),
+                # The game as it stands, so the move can be judged ([R30.58]).
+                *([await self._activity_state(chatroom_id, reader_id=teacher.id)] if proposed_move else []),
+                render_review_block(review, peer_name=peer.name, proposed_move=proposed_move),
             ]
         ).strip()
         outcomes: list[ReviewDecided] = []
@@ -4584,6 +4627,13 @@ class TurnEngine:
             message = outcome.message
             async with _post_commit("message.created emit (peer review)"):
                 await self._emit_message_created(room_channel(chatroom_id), peer.id, message)
+            async with _post_commit("approved game move (peer review)"):
+                await self._play_approved_move(
+                    peer,
+                    chatroom_id,
+                    outcome.review.reply_metadata.get(GAME_MOVE_METADATA_KEY),
+                    outcome.review.id,
+                )
             await self._dispatch_reply_followups(peer, chatroom_id, message.id, message.content_md)
         elif isinstance(outcome, ReviewDeferred):
             async with _post_commit("peer review re-review"):
@@ -4591,6 +4641,53 @@ class TurnEngine:
 
                 await enqueue("review_peer_reply", str(review_id), _defer_by=outcome.delay)
         return outcome.review.status.value
+
+    async def _proposed_move_text(self, chatroom_id: uuid.UUID, proposal: GameProposal | None) -> str | None:
+        """A held reply's proposed game move in tile faces, or ``None`` ([R30.58])."""
+        if proposal is None:
+            return None
+        from contexts.activities.interfaces.facade import ActivitiesFacade
+
+        faces: dict[int, str] = {}
+        try:
+            game = (await ActivitiesFacade(self._db).room_activity_state(chatroom_id)).game
+            if game is not None:
+                for tiles in (*game.table_tiles, *game.hands):
+                    faces.update(dict(tiles))
+        except Exception:
+            _log.warning("tile faces for a proposed move unavailable in room %s", chatroom_id, exc_info=True)
+        return describe_proposal(proposal, faces)
+
+    @staticmethod
+    async def _play_approved_move(
+        peer: Agent, chatroom_id: uuid.UUID, raw: object, review_id: uuid.UUID
+    ) -> None:
+        """Make the move the teacher agent approved with the peer's reply ([R30.58]).
+
+        After the reply is posted, on the peer's own seat, at the version it was
+        proposed against: a turn that moved on in between refuses it as stale and
+        nothing is played. A play that breaks a rule costs the turn, as a person's.
+        """
+        if raw is None:
+            return
+        proposal = GameProposal.from_metadata(raw)
+        if proposal is None:
+            _log.warning(
+                "approved reply in room %s carries a malformed game move; nothing played", chatroom_id
+            )
+            return
+        from contexts.activities.domain.errors import ActivitiesError
+
+        try:
+            await play_proposal(
+                chatroom_id=chatroom_id,
+                agent_id=peer.id,
+                proposal=proposal,
+                source="peer_review_approved",
+                audit_extra={"peer_review_id": str(review_id)},
+            )
+        except ActivitiesError as exc:
+            _log.info("approved game move not played in room %s: %s", chatroom_id, exc.code)
 
     @staticmethod
     async def _emit_message_created(room: str, sender_id: uuid.UUID, msg: Any) -> None:
@@ -5880,9 +5977,9 @@ class TurnEngine:
             resolve_labels=lambda ids: self._room_display_labels(chatroom_id, ids, guests=guests),
         )
 
-    async def _activity_state(self, chatroom_id: uuid.UUID) -> str:
+    async def _activity_state(self, chatroom_id: uuid.UUID, *, reader_id: uuid.UUID) -> str:
         """The ``[Activity state]`` block ([R30.44]), on every normal and observer room turn."""
-        return await self._activity_provider.state(chatroom_id=chatroom_id)
+        return await self._activity_provider.state(chatroom_id=chatroom_id, reader_id=reader_id)
 
     async def _canvas_context(
         self,

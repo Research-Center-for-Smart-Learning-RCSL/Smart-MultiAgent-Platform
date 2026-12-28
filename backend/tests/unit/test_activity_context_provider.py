@@ -1251,6 +1251,8 @@ def _game_state(
     table: tuple[tuple[str, ...], ...] = (("氵", "每"), ("木", "木", "木")),
     turns_without_play: int = 0,
     clock_outs_in_a_row: int = 0,
+    hands: tuple[tuple[tuple[int, str], ...], ...] = (),
+    agent_seats: frozenset[uuid.UUID] = frozenset(),
 ) -> RoomGameState:
     return RoomGameState(
         status=status,
@@ -1268,10 +1270,12 @@ def _game_state(
         table=table,
         turns_without_play=turns_without_play,
         clock_outs_in_a_row=clock_outs_in_a_row,
+        hands=hands,
+        agent_seats=agent_seats,
     )
 
 
-def _render_game(game: RoomGameState | None, **over: object) -> str:
+def _render_game(game: RoomGameState | None, *, reader_id: uuid.UUID | None = None, **over: object) -> str:
     fields_: dict[str, object] = {
         "activation": _activation(),
         "activity_type": _activity_type(game_config=_GAME_CONFIG),
@@ -1279,28 +1283,45 @@ def _render_game(game: RoomGameState | None, **over: object) -> str:
         "game": game,
     }
     fields_.update(over)
-    return render_activity_state(RoomActivityState(**fields_), group_names={})  # type: ignore[arg-type]
+    return render_activity_state(  # type: ignore[arg-type]
+        RoomActivityState(**fields_), group_names={}, reader_id=reader_id
+    )
 
 
 class TestGameSection:
-    """AC-13: counts and the table within the bounds, never a rack."""
+    """The counts, the table and every hand within the bounds ([R30.54], phase 4)."""
 
     def test_a_live_game_states_the_turn_the_counts_and_the_table(self) -> None:
         text = _render_game(_game_state())
         assert "Turn 4: " + subject_code(_P2) + " to move, 60 seconds left on the turn clock." in text
-        assert (
-            f"{subject_code(_P1)} holds 5, {subject_code(_P2)} holds 6, {subject_code(_P3)} holds 4" in text
-        )
+        for code, count in ((_P1, 5), (_P2, 6), (_P3, 4)):
+            assert f"- {subject_code(code)} holds {count}\n" in text
         assert "Tiles left to draw: 3." in text
         assert "Sets taken apart so far: 1 (at most 2 in the whole game)." in text
         assert "Sets on the table (2):" in text
         assert "- 氵+每" in text
         assert "- 木+木+木" in text
 
-    def test_agents_are_told_players_see_hands_they_do_not(self) -> None:
-        text = _render_game(_game_state())
-        assert "players see each other's tiles on the board; you are not shown them" in text
-        assert "private" not in text
+    def test_every_hand_is_shown_with_tile_ids(self) -> None:
+        hands = (((3, "木"), (7, "火")), ((9, "糹"),), ())
+        text = _render_game(_game_state(hands=hands))
+        assert "Tiles in hand, open to everyone, each written face#id:" in text
+        assert f"- {subject_code(_P1)} holds 5: 木#3 火#7\n" in text
+        assert f"- {subject_code(_P2)} holds 6: 糹#9\n" in text
+        assert "you are not shown them" not in text
+
+    def test_a_seated_reader_is_told_its_own_seat_and_its_turn(self) -> None:
+        game = _game_state(agent_seats=frozenset({_P2, _P3}))
+        text = _render_game(game, reader_id=_P2)
+        assert "Turn 4: you to move" in text
+        assert f"- {subject_code(_P2)} (you) holds 6" in text
+        assert f"- {subject_code(_P3)} (agent) holds 4" in text
+        assert f"- {subject_code(_P1)} holds 5" in text
+
+    def test_another_reader_sees_the_mover_by_code(self) -> None:
+        text = _render_game(_game_state(agent_seats=frozenset({_P2})), reader_id=_P1)
+        assert "Turn 4: " + subject_code(_P2) + " to move" in text
+        assert f"- {subject_code(_P2)} (agent) holds 6" in text
 
     def test_a_stall_is_stated_so_the_teacher_can_step_in(self) -> None:
         assert "placed nothing" not in _render_game(_game_state())
@@ -1390,9 +1411,9 @@ class TestGameSection:
         )
         assert "Game in progress" not in text
 
-    def test_the_state_carries_no_field_a_hidden_tile_could_ride_in(self) -> None:
+    def test_the_state_carries_no_field_a_pile_or_staged_tile_could_ride_in(self) -> None:
         names = {f.name for f in fields(RoomGameState)}
-        assert not names & {"tiles", "pile", "hands", "rack", "seed"}
+        assert not names & {"pile", "staging", "seed", "loose"}
         assert "racks" in names  # per-seat counts, as (subject id, count) pairs
         for _, count in _game_state().racks:
             assert isinstance(count, int)
