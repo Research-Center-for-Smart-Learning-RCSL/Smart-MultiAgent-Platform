@@ -17,7 +17,9 @@ until 2026-11-01 is frozen in `archive/board-history-to-2026-11.md`.
 
 ## Ready now
 
-None.
+| Dossier | Type | Status | Title |
+|---|---|---|---|
+| [`2026-12-28-chinese-rummy-phase4-agent-seats`](2026-12-28-chinese-rummy-phase4-agent-seats/spec.md) | feature | approved | Chinese Rummy phase 4: agents that hold a seat and play their own turns |
 
 ## Blocked
 
