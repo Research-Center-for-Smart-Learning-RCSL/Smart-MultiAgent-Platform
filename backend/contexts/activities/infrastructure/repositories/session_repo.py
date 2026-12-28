@@ -301,7 +301,11 @@ class ActivitySessionRepository:
                     .filter(t.activity_sessions.c.completed_at.is_not(None))
                     .label("completed"),
                     sa.func.count().filter(t.activity_sessions.c.completed_at.is_(None)).label("in_progress"),
-                ).where(t.activity_sessions.c.activation_id == activation_id)
+                ).where(
+                    t.activity_sessions.c.activation_id == activation_id,
+                    # A seated agent never finishes a session the way a participant does ([R30.58]).
+                    t.activity_sessions.c.subject_kind != SubjectKind.AGENT.value,
+                )
             )
         ).one()
         return int(row.completed), int(row.in_progress)

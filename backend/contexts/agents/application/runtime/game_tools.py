@@ -9,16 +9,24 @@ for a person's play through the HTTP route, because both reach the same
 ``ActivitiesFacade`` methods.
 
 A **peer** binding ([R34.06]) gets the same two tools in proposal form: they write
-nothing and record the move in ``proposal_sink``, which the turn engine stores on
-the held reply. The teacher binding's review sees the move with the reply, and the
-engine plays it only after an approve or a modify posts the reply.
+nothing and record a :class:`GameProposal` in ``proposal_sink``, which the turn
+engine stores on the held reply. The teacher binding's review sees the move with
+the reply, and the engine plays it with :func:`play_proposal` only after an approve
+or a modify posts the reply.
 
 TRANSACTION AND BROADCAST
 -------------------------
-A direct move writes on the turn's own session and does not commit, like the
-activity tools. Each success appends a descriptor to ``move_sink``, which the engine
-drains after its commit to tell the room and to wake the next seated agent. A turn
-that fails rolls back, and the move with it.
+A move commits in a session of its own, at once, as a person's move does through
+its route. Writing it on the turn's session would hold the game's row locks for the
+rest of the agent's turn, up to its last tool round and model call, and the next
+player's move would wait on them. So a move stands even if the turn later fails,
+and the room is told and the next seated agent woken as soon as it commits.
+
+The move's session must never need a lock the turn's session holds, or the turn
+waits on itself until the statement timeout. The turn's session locks the game's
+rows only when the same turn starts or ends a round: after an end the seat is no
+longer on turn, and a new round's first seat is always a person's (the roster puts
+the people first), so neither reaches a move.
 """
 
 from __future__ import annotations
@@ -30,8 +38,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from contexts.agents.application.runtime.builtin_tools import (
+    _marked_unrecorded,
+    _reraise_if_infrastructure,
+    audit_grant_tool_call,
+)
 from contexts.agents.application.runtime.tool_registry import Tool, ToolResult
 from contexts.agents.domain.models import Agent
+from shared_kernel.db.session import async_session
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +55,76 @@ DRAW_TOOL = "draw_game_tile"
 #: record a proposal, so they change nothing anyone can see.
 GAME_TOOL_NAMES: frozenset[str] = frozenset({PLAY_TOOL, DRAW_TOOL})
 
-EVENT_GAME_MOVED = "game_moved"
+#: Where a peer's proposed move rides on its held reply's metadata.
+GAME_MOVE_METADATA_KEY = "game_move"
 
 _MAX_SETS = 60
 _MAX_SET_TILES = 12
 
 _STRUCTURE_WORDS = {"lr": "left-right", "tb": "top-bottom"}
+
+
+@dataclass(frozen=True, slots=True)
+class GameProposal:
+    """A move proposed against one game version: a draw, or the whole next table."""
+
+    base_version: int
+    #: ``None`` for a draw.
+    table: tuple[tuple[int, ...], ...] | None = None
+    #: One per set in a placement game ([R30.55]); empty otherwise.
+    structures: tuple[str | None, ...] = ()
+
+    @property
+    def is_draw(self) -> bool:
+        return self.table is None
+
+    def to_metadata(self) -> dict[str, Any]:
+        if self.table is None:
+            return {"kind": "draw", "base_version": self.base_version}
+        return {
+            "kind": "play",
+            "base_version": self.base_version,
+            "table": [list(tiles) for tiles in self.table],
+            "structures": list(self.structures),
+        }
+
+    @classmethod
+    def from_metadata(cls, raw: object) -> GameProposal | None:
+        """The proposal stored on a reply, or ``None`` when absent or malformed."""
+        if not isinstance(raw, dict):
+            return None
+        version = raw.get("base_version")
+        if not isinstance(version, int) or isinstance(version, bool):
+            return None
+        if raw.get("kind") == "draw":
+            return cls(base_version=version)
+        if raw.get("kind") != "play":
+            return None
+        table, structures = raw.get("table"), raw.get("structures")
+        if (
+            not isinstance(table, list)
+            or not isinstance(structures, list)
+            or len(structures) not in (0, len(table))
+        ):
+            return None
+        if not all(
+            isinstance(tiles, list) and all(isinstance(t, int) and not isinstance(t, bool) for t in tiles)
+            for tiles in table
+        ) or not all(s is None or s in _STRUCTURE_WORDS for s in structures):
+            return None
+        return cls(
+            base_version=version,
+            table=tuple(tuple(tiles) for tiles in table),
+            structures=tuple(structures),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PlayedMove:
+    activation_id: uuid.UUID
+    version: int
+    #: The public code of the rule a play broke, which cost a penalty draw.
+    rejection: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,16 +217,90 @@ def _refusal(exc: Exception) -> str:
     return "The move could not be made. Nothing was played."
 
 
+async def play_proposal(
+    *,
+    chatroom_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    proposal: GameProposal,
+    source: str,
+    audit_extra: dict[str, str] | None = None,
+) -> tuple[PlayedMove, bool]:
+    """Make the move on the agent's own seat, commit it, and tell the room.
+
+    Its own session, committed here: see the module docstring. Returns the move and
+    whether its audit row was written. A refused request (a stale version, a tile
+    not in the rack) raises the activities error and changes nothing; a play that
+    breaks a rule is a move, a penalty draw, as for a person.
+    """
+    from contexts.activities.interfaces.broadcast import dispatch_game_updated
+    from contexts.activities.interfaces.facade import ActivitiesFacade
+
+    async with async_session() as db:
+        facade = ActivitiesFacade(db)
+        if proposal.table is None:
+            view = await facade.draw_game(
+                chatroom_id=chatroom_id, subject_id=agent_id, base_version=proposal.base_version
+            )
+            moved = PlayedMove(activation_id=view.activation_id, version=view.version)
+            tool_name = DRAW_TOOL
+        else:
+            result = await facade.play_game(
+                chatroom_id=chatroom_id,
+                subject_id=agent_id,
+                base_version=proposal.base_version,
+                table=[list(tiles) for tiles in proposal.table],
+                # Sent only in a placement game, as the route does.
+                structures=list(proposal.structures) or None,
+            )
+            moved = PlayedMove(
+                activation_id=result.view.activation_id,
+                version=result.view.version,
+                rejection=result.rejection.public_code if result.rejection is not None else None,
+            )
+            tool_name = PLAY_TOOL
+        recorded = await audit_grant_tool_call(
+            db,
+            agent_id=agent_id,
+            tool_name=tool_name,
+            source=source,
+            chatroom_id=chatroom_id,
+            ok=True,
+            extra=audit_extra,
+        )
+        await db.commit()
+    await dispatch_game_updated(chatroom_id, moved.activation_id, moved.version)
+    await enqueue_game_turn_check(chatroom_id)
+    return moved, recorded
+
+
+async def enqueue_game_turn_check(chatroom_id: uuid.UUID) -> None:
+    """After a commit that may have passed a game turn to a seated agent ([R30.58]).
+
+    A job rather than a call: the wake lives in the app wiring, which a context
+    cannot import. Best-effort; a lost enqueue leaves that turn to its clock.
+    """
+    try:
+        from shared_kernel.queue import enqueue
+
+        await enqueue("check_game_turn", str(chatroom_id))
+    except Exception:
+        logger.warning("game turn check enqueue failed for room %s", chatroom_id, exc_info=True)
+
+
 def build_game_tools(
     db: AsyncSession,
     *,
     agent: Agent,
     seat: GameSeat,
     propose_only: bool,
-    move_sink: list[dict[str, Any]],
-    proposal_sink: dict[str, Any],
+    proposal_sink: list[GameProposal],
 ) -> list[Tool]:
-    """``play_game_tiles`` and ``draw_game_tile`` for one turn of a seated agent."""
+    """``play_game_tiles`` and ``draw_game_tile`` for one turn of a seated agent.
+
+    ``db`` is the turn's session, used only to read whose turn it is; a move commits
+    in a session of its own.
+    """
+    moved: list[PlayedMove] = []
 
     async def _current_version() -> int | None:
         from contexts.activities.interfaces.facade import ActivitiesFacade
@@ -158,95 +310,59 @@ def build_game_tools(
             return None
         return due.version
 
-    def _already_moved() -> ToolResult | None:
-        if move_sink or proposal_sink:
+    async def _move(proposal: GameProposal | None) -> ToolResult:
+        if moved or proposal_sink:
             return ToolResult(content="You have already made your move this turn.", is_error=True)
-        return None
+        version = await _current_version()
+        if version is None:
+            return ToolResult(content="It is not your turn, so nothing was played.", is_error=True)
+        proposal = GameProposal(
+            base_version=version,
+            table=proposal.table if proposal else None,
+            structures=proposal.structures if proposal else (),
+        )
+        if propose_only:
+            proposal_sink.append(proposal)
+            return ToolResult(
+                content=(
+                    "Proposed. The teacher agent checks your move with your reply; it is made only if "
+                    "they approve it. Write your one short sentence about the move now."
+                )
+            )
+        try:
+            move, recorded = await play_proposal(
+                chatroom_id=seat.chatroom_id, agent_id=agent.id, proposal=proposal, source="game_seat"
+            )
+        except Exception as exc:
+            _reraise_if_infrastructure(exc, "game")
+            return ToolResult(content=_refusal(exc), is_error=True)
+        moved.append(move)
+        if proposal.is_draw:
+            content = "Drew one tile. Your turn is over."
+        elif move.rejection is not None:
+            content = (
+                f"The play broke a rule ({move.rejection}), so it was not placed and you drew a "
+                "penalty tile. Your turn is over."
+            )
+        else:
+            content = "Played. Your turn is over."
+        return ToolResult(content=content) if recorded else _marked_unrecorded(content)
 
     async def _play(args: dict[str, Any]) -> ToolResult:
-        if (done := _already_moved()) is not None:
-            return done
         parsed = _parse_table(args.get("table"), placement=seat.placement)
         if isinstance(parsed, str):
             return ToolResult(content=parsed, is_error=True)
         table, structures = parsed
-        version = await _current_version()
-        if version is None:
-            return ToolResult(content="It is not your turn, so nothing was played.", is_error=True)
-        if propose_only:
-            proposal_sink.update(
-                {"kind": "play", "base_version": version, "table": table, "structures": structures}
+        return await _move(
+            GameProposal(
+                base_version=0,
+                table=tuple(tuple(tiles) for tiles in table),
+                structures=tuple(structures) if seat.placement else (),
             )
-            return ToolResult(
-                content=(
-                    "Proposed. The teacher agent checks your move with your reply; it is played only "
-                    "if they approve it. Write your one short sentence about the move now."
-                )
-            )
-        from contexts.activities.interfaces.facade import ActivitiesFacade
-
-        try:
-            result = await ActivitiesFacade(db).play_game(
-                chatroom_id=seat.chatroom_id,
-                subject_id=agent.id,
-                base_version=version,
-                table=table,
-                structures=structures if seat.placement else None,
-            )
-        except Exception as exc:
-            _reraise_if_infrastructure(exc)
-            return ToolResult(content=_refusal(exc), is_error=True)
-        move_sink.append(
-            {
-                "kind": EVENT_GAME_MOVED,
-                "chatroom_id": seat.chatroom_id,
-                "activation_id": result.view.activation_id,
-                "version": result.view.version,
-            }
         )
-        await _audit(db, agent=agent, tool_name=PLAY_TOOL, chatroom_id=seat.chatroom_id)
-        if result.rejection is not None:
-            return ToolResult(
-                content=(
-                    f"The play broke a rule ({result.rejection.public_code}), so it was not placed and "
-                    "you drew a penalty tile. Your turn is over."
-                )
-            )
-        return ToolResult(content="Played. Your turn is over.")
 
     async def _draw(_args: dict[str, Any]) -> ToolResult:
-        if (done := _already_moved()) is not None:
-            return done
-        version = await _current_version()
-        if version is None:
-            return ToolResult(content="It is not your turn, so nothing was drawn.", is_error=True)
-        if propose_only:
-            proposal_sink.update({"kind": "draw", "base_version": version})
-            return ToolResult(
-                content=(
-                    "Proposed. The teacher agent checks your move with your reply; you draw only if "
-                    "they approve it. Write your one short sentence about the move now."
-                )
-            )
-        from contexts.activities.interfaces.facade import ActivitiesFacade
-
-        try:
-            view = await ActivitiesFacade(db).draw_game(
-                chatroom_id=seat.chatroom_id, subject_id=agent.id, base_version=version
-            )
-        except Exception as exc:
-            _reraise_if_infrastructure(exc)
-            return ToolResult(content=_refusal(exc), is_error=True)
-        move_sink.append(
-            {
-                "kind": EVENT_GAME_MOVED,
-                "chatroom_id": seat.chatroom_id,
-                "activation_id": view.activation_id,
-                "version": view.version,
-            }
-        )
-        await _audit(db, agent=agent, tool_name=DRAW_TOOL, chatroom_id=seat.chatroom_id)
-        return ToolResult(content="Drew one tile. Your turn is over.")
+        return await _move(None)
 
     structure_note = (
         " Every two-tile set needs structure lr (side by side) or tb (stacked), with its "
@@ -309,60 +425,43 @@ def build_game_tools(
     ]
 
 
-def describe_proposal(proposal: dict[str, Any], faces: dict[int, str]) -> str:
-    """A proposed move in words, for the teacher agent's review ([R34.06])."""
-    if proposal.get("kind") == "draw":
+def describe_proposal(proposal: GameProposal, faces: dict[int, str]) -> str:
+    """A proposed move in words, for the teacher agent's review ([R34.06]).
+
+    Built only from tile ids, the two structure words and lexicon faces, each face
+    clipped to one short line, so nothing a model or a person wrote reaches the
+    teacher's prompt outside the framed draft.
+    """
+    if proposal.table is None:
         return "draw one tile from the pile"
     parts = []
-    for tiles, structure in zip(
-        proposal.get("table", []),
-        proposal.get("structures", []) or [None] * len(proposal.get("table", [])),
-        strict=False,
-    ):
-        text = "+".join(faces.get(int(t), f"#{t}") for t in tiles)
+    structures = proposal.structures or (None,) * len(proposal.table)
+    for tiles, structure in zip(proposal.table, structures, strict=False):
+        text = "+".join(_face(faces.get(t)) or f"#{t}" for t in tiles)
         if structure in _STRUCTURE_WORDS:
             text += f" ({_STRUCTURE_WORDS[structure]})"
         parts.append(text)
     return "leave the table as: " + "; ".join(parts)
 
 
-def _reraise_if_infrastructure(exc: Exception) -> None:
-    from contexts.agents.application.runtime.builtin_tools import _reraise_if_infrastructure as impl
-
-    impl(exc, "game")
+_FACE_MAX = 8
 
 
-async def _audit(db: AsyncSession, *, agent: Agent, tool_name: str, chatroom_id: uuid.UUID) -> None:
-    """The ``mcp.tool_invoked`` trail, isolated like every tool audit."""
-    try:
-        from shared_kernel import audit
-
-        await audit.emit(
-            db,
-            audit.AuditEvent(
-                action="mcp.tool_invoked",
-                resource_type="agent",
-                resource_id=agent.id,
-                metadata={
-                    "tool": tool_name,
-                    "source": "game_seat",
-                    "chatroom_id": str(chatroom_id),
-                    "ok": True,
-                },
-            ),
-            isolated=True,
-        )
-    except Exception:
-        logger.error("Failed to write game tool audit event", exc_info=True)
+def _face(face: str | None) -> str:
+    return " ".join((face or "").split())[:_FACE_MAX]
 
 
 __all__ = [
     "DRAW_TOOL",
-    "EVENT_GAME_MOVED",
+    "GAME_MOVE_METADATA_KEY",
     "GAME_TOOL_NAMES",
     "PLAY_TOOL",
+    "GameProposal",
     "GameSeat",
+    "PlayedMove",
     "build_game_tools",
     "describe_proposal",
+    "enqueue_game_turn_check",
+    "play_proposal",
     "resolve_game_seat",
 ]

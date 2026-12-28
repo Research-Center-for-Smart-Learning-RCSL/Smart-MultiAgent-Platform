@@ -62,5 +62,8 @@ def downgrade() -> None:
 
 
 def _replace_check(table: str, name: str, predicate: str) -> None:
+    # NOT VALID then VALIDATE: the scan of existing rows runs under SHARE UPDATE
+    # EXCLUSIVE, so the table stays writable while it does.
     op.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}")
-    op.execute(f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({predicate})")
+    op.execute(f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({predicate}) NOT VALID")
+    op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}")

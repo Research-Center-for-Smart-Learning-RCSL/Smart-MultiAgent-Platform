@@ -683,6 +683,48 @@ async def _audit_tool_invoke(
         return False
 
 
+async def audit_grant_tool_call(
+    db: AsyncSession,
+    *,
+    agent_id: uuid.UUID,
+    tool_name: str,
+    source: str,
+    chatroom_id: uuid.UUID,
+    ok: bool,
+    extra: dict[str, str] | None = None,
+) -> bool:
+    """Record one call of a tool that no ``agent_tools`` row produced.
+
+    Not :func:`_audit_tool_invoke`, which records the row's id and MCP reference:
+    these tools come from a room grant or a game seat, and ``source`` names which,
+    so a reader of the trail is not left looking for a ``tool_id`` that never
+    existed. Isolated for the reason every tool audit is. Returns whether the row
+    was written; a caller reporting success must honour a False.
+    """
+    try:
+        from shared_kernel import audit
+
+        return await audit.emit(
+            db,
+            audit.AuditEvent(
+                action="mcp.tool_invoked",
+                resource_type="agent",
+                resource_id=agent_id,
+                metadata={
+                    "tool": tool_name,
+                    "source": source,
+                    "chatroom_id": str(chatroom_id),
+                    "ok": ok,
+                    **(extra or {}),
+                },
+            ),
+            isolated=True,
+        )
+    except Exception:
+        logger.error("Failed to write %s tool audit event", source, exc_info=True)
+        return False
+
+
 # Provider function-name limit both OpenAI and Anthropic enforce (F-12). MCP
 # itself allows any of `.`/`:`/etc. in a tool name (Q-3) -- this is the
 # composition-time backstop that makes the *runtime* name legal regardless,

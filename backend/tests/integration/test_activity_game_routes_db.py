@@ -52,6 +52,7 @@ from contexts.activities.infrastructure import tables as at
 from contexts.activities.infrastructure.lexicon_pack import load_lexicon_pack
 from contexts.activities.infrastructure.repositories.activation_repo import ActivationRepository
 from contexts.activities.infrastructure.repositories.game_repo import GameRepository, StoredGame
+from contexts.activities.infrastructure.repositories.session_repo import ActivitySessionRepository
 from contexts.activities.infrastructure.repositories.submission_repo import ActivitySubmissionRepository
 from contexts.activities.infrastructure.repositories.type_repo import ActivityTypeRepository
 from contexts.activities.interfaces.error_mapping import register as register_activities_errors
@@ -1387,9 +1388,19 @@ class TestAgentSeat:
                 since=dt.datetime.now(dt.UTC) - dt.timedelta(hours=1),
                 bucket_seconds=3600,
             )
+            completed, in_progress = await ActivitySessionRepository(session).count_for_activation(
+                room.activation_id
+            )
+            counted, attempts, _truncated = await ActivitySubmissionRepository(session).attempt_summary_rows(
+                chatroom_id=room.chatroom_id, activity_type_id=None, limit=50
+            )
         assert aggregates[0].valid_count == 2
         assert sum(b.count for b in buckets) == 2
         assert {s.subject_id for s in subjects[room.activation_id]} == set(room.guests[:2])
+        # The agent's seat is no participant in the class progress or attempt tables.
+        assert completed + in_progress == 2
+        assert counted == 2
+        assert len(attempts) == 2
 
     async def test_the_agent_view_shows_every_hand(
         self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom

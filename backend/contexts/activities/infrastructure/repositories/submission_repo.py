@@ -699,7 +699,10 @@ class ActivitySubmissionRepository:
         ``Row`` must not reach the application layer. The code is applied here for
         the same reason: it is the only form of the subject that leaves this method.
         """
-        scoped = sa.and_(_SUB.c.chatroom_id == chatroom_id, _SUB.c.deleted_at.is_(None))
+        # A seated agent is no participant in this table ([R30.58]).
+        scoped = sa.and_(
+            _SUB.c.chatroom_id == chatroom_id, _SUB.c.deleted_at.is_(None), _SUB.c.producer_kind != _AGENT
+        )
         if activity_type_id is not None:
             scoped = sa.and_(scoped, _SUB.c.activity_type_id == activity_type_id)
 

@@ -685,6 +685,9 @@ class ChatroomAgentRepository:
                 # [R34.01]: no classroom role fits both binding roles, and the 0110
                 # CHECK would refuse the row otherwise.
                 classroom_role=ClassroomRole.NONE.value,
+                # An observer never holds a game seat ([R30.58]), and a seat is the
+                # creator's choice for the binding as it was.
+                plays_games=False,
                 binding_id=sa.func.gen_random_uuid(),
                 wakeup_room_overrides={},
                 wakeup_runtime_overrides={},
