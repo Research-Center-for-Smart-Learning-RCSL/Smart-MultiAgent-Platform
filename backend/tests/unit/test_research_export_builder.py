@@ -202,7 +202,7 @@ class TestNoFullIds:
         assert json.loads(files["observations.json"])[0]["room_code"] == room_code(_ROOM_2)
         assert list(json.loads(files["transcripts.json"])) == [room_code(_ROOM_1)]
         manifest = json.loads(files["manifest.json"])
-        assert manifest["schema_version"] == 6
+        assert manifest["schema_version"] == 7
         assert manifest["workspace_code"] == workspace_code(_WORKSPACE)
         assert "workspace_id" not in manifest
         assert room_code(_ROOM_1) == f"r:{str(_ROOM_1)[:8]}"
@@ -426,7 +426,7 @@ class TestZipPackage:
 
 
 _ACTIVATION = uuid.UUID(int=0xA11CE)
-_SEATS = ((_GUEST_1, True), (_USER_1, False), (_GUEST_2, True))
+_SEATS = ((_GUEST_1, "guest"), (_USER_1, "user"), (_GUEST_2, "guest"))
 _T0 = datetime(2026, 12, 14, 9, 0, 0, tzinfo=UTC)
 
 
@@ -511,7 +511,7 @@ class TestGameFiles:
         assert _csv(files["game_summary.csv"]) == []
         assert _csv(files["game_moves.csv"]) == []
         manifest = json.loads(files["manifest.json"])
-        assert (manifest["schema_version"], manifest["game_count"]) == (6, 0)
+        assert (manifest["schema_version"], manifest["game_count"]) == (7, 0)
         assert _csv(files["game_attempts.csv"]) == []
 
     def test_the_manifest_counts_games(self) -> None:

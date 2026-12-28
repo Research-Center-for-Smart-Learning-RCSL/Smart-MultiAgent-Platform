@@ -424,8 +424,9 @@ async def test_a_room_turn_carries_the_activity_state(monkeypatch: pytest.Monkey
     room = uuid.uuid4()
     asked: list[uuid.UUID] = []
 
-    async def _state(chatroom_id: uuid.UUID) -> str:
+    async def _state(chatroom_id: uuid.UUID, *, reader_id: uuid.UUID | None = None) -> str:
         asked.append(chatroom_id)
+        assert reader_id == agent.id
         return "[Activity state]\nNo activity has been run in this room."
 
     seen: dict[str, Any] = {}

@@ -312,18 +312,21 @@ class ActivitySessionService:
         return activation
 
     async def ensure_session(
-        self, activation: ActivityActivation, subject_user_id: uuid.UUID
+        self, activation: ActivityActivation, subject_user_id: uuid.UUID, *, is_agent: bool = False
     ) -> ActivitySession:
         """The subject's session for the round, opened if none exists.
 
         For callers that already hold an authorised activation and a roster, such as
         a game pinning its seats: the tenant and caller checks of
         :meth:`open_session` belong to a request and have nothing to check here.
+        ``is_agent`` marks a seated agent ([R30.58]); only a game seat passes it.
         """
-        return await self._resolve_for_activation(activation=activation, subject_user_id=subject_user_id)
+        return await self._resolve_for_activation(
+            activation=activation, subject_user_id=subject_user_id, is_agent=is_agent
+        )
 
     async def _resolve_for_activation(
-        self, *, activation: ActivityActivation, subject_user_id: uuid.UUID
+        self, *, activation: ActivityActivation, subject_user_id: uuid.UUID, is_agent: bool = False
     ) -> ActivitySession:
         """This subject's session for the round, opening one if none exists."""
         existing = await self._repo.get_for_activation(
@@ -336,7 +339,8 @@ class ActivitySessionService:
             chatroom_id=activation.chatroom_id,
             subject_user_id=subject_user_id,
             activation_id=activation.id,
-            subject_is_guest=await is_guest_subject(self._db, subject_user_id),
+            subject_is_guest=False if is_agent else await is_guest_subject(self._db, subject_user_id),
+            subject_is_agent=is_agent,
         )
         if session_id is not None:
             opened = await self._repo.get(session_id)

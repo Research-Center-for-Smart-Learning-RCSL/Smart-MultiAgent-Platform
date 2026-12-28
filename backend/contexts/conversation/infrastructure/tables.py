@@ -160,6 +160,16 @@ chatroom_agents = sa.Table(
     sa.Column("wakeup_room_overrides", pg.JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")),
     sa.Column("wakeup_runtime_overrides", pg.JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")),
     sa.Column("wakeup_runtime_started_at", sa.DateTime(timezone=True), nullable=True),
+    # [R30.58], migration 0118. The room creator's switch seating this agent in game
+    # rounds of a type that allows agent seats. Not a grant to act for a person, so
+    # it carries no grantor; an observer binding never plays (checked at write and
+    # again when a round reads the players).
+    sa.Column(
+        "plays_games",
+        sa.Boolean,
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
     # [R34.01], migration 0110. Its CHECK against `role` and the one-teacher index
     # are owned by the migration, like the 0078 grant CHECKs.
     sa.Column(

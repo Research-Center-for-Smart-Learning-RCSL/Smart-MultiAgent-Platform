@@ -57,6 +57,8 @@ class SubjectKind(str, enum.Enum):
     USER = "user"
     GUEST = "guest"
     MEMBER_GROUP = "member_group"
+    # A seated agent in a game round ([R30.58], 0118). Only a game seat has one.
+    AGENT = "agent"
 
 
 class ProposalStatus(str, enum.Enum):
@@ -272,6 +274,8 @@ class ActivitySession:
     # ``subject_user_id`` is an anonymous guest's session id rather than a user's
     # (0098); read from the stored ``subject_kind``.
     subject_is_guest: bool = False
+    # ``subject_user_id`` is a seated agent's id ([R30.58], 0118).
+    subject_is_agent: bool = False
     # Meaningful only on a group session (0115).
     group_kind: GroupKind = GroupKind.MEMBER_GROUP
 
@@ -280,6 +284,8 @@ class ActivitySession:
         """Whether this session belongs to a user, a guest, or a group."""
         if self.subject_member_group_id is not None:
             return SubjectKind.MEMBER_GROUP
+        if self.subject_is_agent:
+            return SubjectKind.AGENT
         return SubjectKind.GUEST if self.subject_is_guest else SubjectKind.USER
 
 
@@ -395,6 +401,8 @@ class ActivitySubmission:
     deleted_at: dt.datetime | None = None
     # ``producer_user_id`` is an anonymous guest's session id (0098).
     producer_is_guest: bool = False
+    # ``producer_user_id`` is a seated agent's id ([R30.58], 0118).
+    producer_is_agent: bool = False
     # ``pending`` when creativity scoring is queued. Read by the post-commit
     # dispatch only; never serialised to the room or an agent (spec section 7).
     judge_status: str | None = None
@@ -885,10 +893,11 @@ class ResearchExportGame:
     lexicon_version: str
     created_at: dt.datetime
     finished_at: dt.datetime | None
-    #: ``(subject id, is_guest)`` per seat, indexed by seat number; ``None`` for a seat
-    #: whose person was erased. A guest's id is its session id, the same one its
-    #: messages carry, so one code joins the game to the transcript.
-    seats: tuple[tuple[uuid.UUID, bool] | None, ...]
+    #: ``(subject id, kind)`` per seat, indexed by seat number, the kind being
+    #: ``user``, ``guest`` or ``agent``; ``None`` for a seat whose person was
+    #: erased. A guest's id is its session id, the same one its messages carry, so
+    #: one code joins the game to the transcript.
+    seats: tuple[tuple[uuid.UUID, str] | None, ...]
     moves: tuple[ResearchExportGameMove, ...]
     deal_set: str | None = None
     deal: str | None = None
@@ -924,12 +933,11 @@ class GroupSubmissionState:
 
 @dataclass(frozen=True, slots=True)
 class RoomGameState:
-    """What a room's agents are told about a running game ([R30.55]).
+    """What a room's agents are told about a running game ([R30.54]).
 
-    Counts and the table only. A rack is a number, the pile is a number, and the only
-    faces here are those of sets already placed on the shared table, so nothing built
-    from this type can carry a tile of a hand or of the pile. Players see each other's
-    hands on the board ([R30.52]); agents are not shown them.
+    Every seat's tiles, as human readers see them ([R30.52]), with the tile ids a
+    seated agent's move names. The pile is a number and no staged arrangement is
+    carried, so nothing built from this type can show a tile of the pile.
     """
 
     status: str
@@ -956,6 +964,25 @@ class RoomGameState:
     #: ``table`` when they are, each set's structure ("lr", "tb" or None).
     placement: bool = False
     table_structures: tuple[str | None, ...] = ()
+    #: ``(tile id, face)`` per tile, parallel to ``table`` and to ``racks``.
+    table_tiles: tuple[tuple[tuple[int, str], ...], ...] = ()
+    hands: tuple[tuple[tuple[int, str], ...], ...] = ()
+    #: The subject ids of the seats agents hold ([R30.58]).
+    agent_seats: frozenset[uuid.UUID] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class GameTurnDue:
+    """A running game whose turn an agent seat holds ([R30.58])."""
+
+    chatroom_id: uuid.UUID
+    activation_id: uuid.UUID
+    version: int
+    turn: int
+    agent_id: uuid.UUID
+    turn_deadline: dt.datetime
+    #: Whether a two-tile set must name its structure ([R30.55]).
+    placement: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -75,7 +75,7 @@ async def wakeup_agent(
     from contexts.agents.application.runtime.turn_engine import TurnEngine
     from contexts.agents.interfaces.facade import AgentsFacade
     from contexts.conversation.infrastructure.repositories import ChatroomRepository
-    from contexts.orchestration.domain.models import EXPLICIT_TRIGGERS, PLATFORM_TRIGGERS
+    from contexts.orchestration.domain.models import EXPLICIT_TRIGGERS, GAME_TURN_TRIGGER, PLATFORM_TRIGGERS
     from contexts.orchestration.infrastructure import wakeup_state
     from contexts.orchestration.interfaces.facade import OrchestrationFacade
     from shared_kernel import audit
@@ -139,7 +139,8 @@ async def wakeup_agent(
                 "on_join": triggers.on_join.enabled,
                 "class_start": triggers.class_start.enabled,
             }.get(trigger, True)
-            if triggers.call_only.enabled or not still_on:
+            # A seated agent must play its turn whatever its autonomous triggers say.
+            if (triggers.call_only.enabled and trigger != GAME_TURN_TRIGGER) or not still_on:
                 logger.bind(agent_id=agent_id, room_id=room_id, trigger=trigger).info(
                     "wakeup skipped: trigger turned off since it fired"
                 )

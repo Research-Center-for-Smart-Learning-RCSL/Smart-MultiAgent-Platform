@@ -2516,6 +2516,20 @@
         "title": "AgentEffort",
         "type": "string"
       },
+      "AgentGameSeatIn": {
+        "description": "Seat or unseat one bound agent in this room's game rounds ([R30.58]).",
+        "properties": {
+          "plays_games": {
+            "title": "Plays Games",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plays_games"
+        ],
+        "title": "AgentGameSeatIn",
+        "type": "object"
+      },
       "AgentGroupCreateIn": {
         "properties": {
           "name": {
@@ -3321,6 +3335,17 @@
               }
             ],
             "title": "Name"
+          },
+          "plays_games": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plays Games"
           },
           "role": {
             "anyOf": [
@@ -13213,6 +13238,11 @@
       },
       "SeatOut": {
         "properties": {
+          "is_agent": {
+            "default": false,
+            "title": "Is Agent",
+            "type": "boolean"
+          },
           "is_guest": {
             "title": "Is Guest",
             "type": "boolean"
@@ -24565,6 +24595,63 @@
           }
         },
         "summary": "Patch Chatroom Agent Draft Access",
+        "tags": [
+          "chatrooms"
+        ]
+      }
+    },
+    "/api/chatrooms/{chatroom_id}/agents/{agent_id}/game-seat": {
+      "patch": {
+        "description": "Seat a bound agent in this room's game rounds ([R30.58]).\n\nCreator-gated like every other decision about this room's bindings. Its own\nroute, like ``draft-access``, so the audit trail carries one action per\ndecision. A round already running keeps its roster.",
+        "operationId": "patch_chatroom_agent_game_seat_api_chatrooms__chatroom_id__agents__agent_id__game_seat_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chatroom_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chatroom Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentGameSeatIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Request Validation Problem"
+          }
+        },
+        "summary": "Patch Chatroom Agent Game Seat",
         "tags": [
           "chatrooms"
         ]

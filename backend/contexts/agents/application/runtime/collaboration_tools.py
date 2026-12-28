@@ -248,10 +248,25 @@ _REVIEW_REFUSALS: dict[str, str] = {
 }
 
 
-def render_review_block(review: PeerReplyReview, *, peer_name: str) -> str:
-    """The review turn's frame around the held draft ([R34.06], spec §8)."""
+def render_review_block(review: PeerReplyReview, *, peer_name: str, proposed_move: str | None = None) -> str:
+    """The review turn's frame around the held draft ([R34.06], spec §8).
+
+    ``proposed_move`` is the game move the student agent proposed with the reply
+    ([R30.58]); it is played only if the reply is approved or modified.
+    """
+    move_lines = (
+        [
+            "The student agent holds a game seat and proposes this move with the reply: "
+            f"{proposed_move}. approve or modify plays exactly this move after the reply posts; "
+            "reject plays nothing and its turn clock runs out. Do not defer: the turn clock is "
+            "running. Judge the move against the game state above as well as the words."
+        ]
+        if proposed_move
+        else []
+    )
     return "\n".join(
         [
+            *move_lines,
             "[Peer reply awaiting your review]",
             f"The room's student agent {json.dumps(peer_name, ensure_ascii=False)} wrote the reply below. "
             "It has not been shown to anyone. You are the room's teacher agent and decide whether the "

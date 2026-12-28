@@ -45,7 +45,7 @@ from shared_kernel.auth.clients import now
 from shared_kernel.storage import export_key, get_minio_client
 
 _EXPORT_PUT_TIMEOUT_SECONDS = 120
-SCHEMA_VERSION: Final = 6
+SCHEMA_VERSION: Final = 7
 # Excel reads a CSV as the system code page unless it starts with a BOM.
 _BOM: Final = "\ufeff"
 _LEADING_COLUMNS: Final = (
@@ -123,6 +123,8 @@ _MANIFEST_NOTES: Final = (
     "its penalty move share round_code and turn; n numbers attempts and moves separately. A seat "
     "whose person was erased reads unknown. deal_set and deal name the fixed deal a game was "
     "dealt from, empty for a random deal.",
+    "Since schema 7 a game may seat an agent: its subject_kind is agent, its turns are written "
+    "to the submission files as the agent's, and it is never counted as a student.",
     "peer_reviews.csv lists every reply a student agent wrote that was held for the teacher "
     "agent's review. draft is what the student agent wrote; revised_text is what was posted "
     "instead when status is modified. status reads expired for a review left pending past its "
@@ -355,8 +357,9 @@ class GameRow:
     lexicon_version: str
     created_at: datetime
     finished_at: datetime | None
-    #: Indexed by seat number; ``None`` for a seat whose person was erased.
-    seats: tuple[tuple[uuid.UUID, bool] | None, ...]
+    #: Indexed by seat number: the subject and its kind (user, guest or agent);
+    #: ``None`` for a seat whose person was erased.
+    seats: tuple[tuple[uuid.UUID, str] | None, ...]
     moves: tuple[GameMoveRow, ...] = ()
     deal_set: str | None = None
     deal: str | None = None
@@ -857,10 +860,10 @@ def _game_result(game: GameRow) -> str:
     return "won" if game.end_reason == "all_racks_empty" else "not_won"
 
 
-def _seat_cells(seat: tuple[uuid.UUID, bool] | None) -> tuple[str, str]:
+def _seat_cells(seat: tuple[uuid.UUID, str] | None) -> tuple[str, str]:
     if seat is None:
         return ("unknown", "unknown")
-    return (subject_code(seat[0]), "guest" if seat[1] else "user")
+    return (subject_code(seat[0]), seat[1])
 
 
 # A placed set is written in IDS form, structure first (⿱刀口), so the export

@@ -252,6 +252,8 @@ class ChatroomAgent:
     wakeup: BindingWakeupState | None = None
     bubble_color: ChatroomAgentBubbleColor | None = None
     classroom_role: ClassroomRole = ClassroomRole.NONE
+    # Seated in game rounds that allow agent seats ([R30.58]).
+    plays_games: bool = False
 
 
 @dataclass(frozen=True, slots=True)

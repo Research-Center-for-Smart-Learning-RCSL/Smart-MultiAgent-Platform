@@ -48,6 +48,7 @@ _TYPE = t.activity_types
 # vocabulary as activity_sessions.subject_kind.
 _USER = SubjectKind.USER.value
 _GUEST = SubjectKind.GUEST.value
+_AGENT = SubjectKind.AGENT.value
 _CREATIVITY_DIMENSIONS = ("fluency", *JUDGE_DIMENSIONS)
 _JUDGE_SLOT_STATUSES = (JudgeStatus.PENDING.value, JudgeStatus.SCORED.value, JudgeStatus.ERROR.value)
 
@@ -158,6 +159,7 @@ def _row_to_submission(row: object) -> ActivitySubmission:
         validated_at=row.validated_at,  # type: ignore[attr-defined]
         deleted_at=row.deleted_at,  # type: ignore[attr-defined]
         producer_is_guest=row.producer_kind == _GUEST,  # type: ignore[attr-defined]
+        producer_is_agent=row.producer_kind == _AGENT,  # type: ignore[attr-defined]
         judge_status=row.judge_status,  # type: ignore[attr-defined]
     )
 
@@ -201,6 +203,7 @@ class ActivitySubmissionRepository:
         type_version: int | None = None,
         judge_status: JudgeStatus | None = None,
         judge_reason: str | None = None,
+        producer_is_agent: bool = False,
     ) -> uuid.UUID:
         row = await self._db.execute(
             _SUB.insert()
@@ -209,7 +212,7 @@ class ActivitySubmissionRepository:
                 activity_type_id=activity_type_id,
                 chatroom_id=chatroom_id,
                 producer_user_id=producer_user_id,
-                producer_kind=_GUEST if producer_is_guest else _USER,
+                producer_kind=_AGENT if producer_is_agent else (_GUEST if producer_is_guest else _USER),
                 payload=payload,
                 attempt_no=attempt_no,
                 validation_status=validation_status.value,
@@ -767,6 +770,8 @@ class ActivitySubmissionRepository:
                 sa.and_(
                     _SESS.c.activation_id.in_(list(activation_ids)),
                     _SUB.c.deleted_at.is_(None),
+                    # A seated agent is no student ([R30.58]).
+                    _SUB.c.producer_kind != _AGENT,
                 )
             )
             .group_by(_SESS.c.activation_id)
@@ -793,7 +798,9 @@ class ActivitySubmissionRepository:
         rooms = list(chatroom_ids)
         joined = _SUB.join(_SESS, _SESS.c.id == _SUB.c.session_id)
         subject = sa.func.coalesce(_SESS.c.subject_member_group_id, _SESS.c.subject_user_id)
-        live = sa.and_(_SUB.c.chatroom_id.in_(rooms), _SUB.c.deleted_at.is_(None))
+        live = sa.and_(
+            _SUB.c.chatroom_id.in_(rooms), _SUB.c.deleted_at.is_(None), _SUB.c.producer_kind != _AGENT
+        )
 
         latest_scored = (
             sa.select(
@@ -971,6 +978,7 @@ class ActivitySubmissionRepository:
                     _SUB.c.deleted_at.is_(None),
                     _SUB.c.is_valid.is_(True),
                     subject_id.is_not(None),
+                    _SESS.c.subject_kind != _AGENT,
                 )
             )
             .group_by(_SESS.c.activation_id, subject_kind, subject_id)
@@ -1011,6 +1019,7 @@ class ActivitySubmissionRepository:
                     _SUB.c.deleted_at.is_(None),
                     _SUB.c.is_valid.is_(True),
                     _SUB.c.created_at >= since,
+                    _SUB.c.producer_kind != _AGENT,
                 )
             )
             .group_by(_SUB.c.chatroom_id, sa.text("bucket"))

@@ -68,6 +68,7 @@ from contexts.activities.domain.models import (
     AttemptSummary,
     EndedActivation,
     FieldCoverage,
+    GameTurnDue,
     GroupKind,
     GroupProposalResolution,
     GroupProposalTally,
@@ -151,6 +152,7 @@ __all__ = [
     "EndedActivation",
     "FieldCoverage",
     "GameRead",
+    "GameTurnDue",
     "GameView",
     "GroupProposalResolution",
     "GroupProposalTally",
@@ -663,6 +665,9 @@ class ActivitiesFacade:
             clock_outs_in_a_row=_trailing(view.recent_moves, lambda m: m.automatic),
             placement=bool(view.rules.get("placement")),
             table_structures=tuple(st.value if st else None for st in view.table_structures),
+            table_tiles=tuple(tuple((t.id, t.value) for t in tiles) for tiles in view.table),
+            hands=tuple(tuple((t.id, t.value) for t in s.tiles or ()) for s in view.seats),
+            agent_seats=frozenset(s.subject_id for s in view.seats if s.is_agent),
         )
 
     # -- Platform wake facts ([R15.28], [R30.46]) ---------------------------
@@ -841,6 +846,28 @@ class ActivitiesFacade:
         return ended
 
     # -- Sessions -----------------------------------------------------------
+
+    async def game_turn_due(self, chatroom_id: uuid.UUID) -> GameTurnDue | None:
+        """The running game's turn when an agent seat holds it, else ``None`` ([R30.58]).
+
+        Read as stored, without resolving the clock: the callers run right after
+        the commit that moved the turn.
+        """
+        view = await self._games.peek(chatroom_id=chatroom_id)
+        if view is None or view.status is not GameStatus.ACTIVE:
+            return None
+        seat = view.seats[view.seat]
+        if not seat.is_agent:
+            return None
+        return GameTurnDue(
+            chatroom_id=chatroom_id,
+            activation_id=view.activation_id,
+            version=view.version,
+            turn=view.turn,
+            agent_id=seat.subject_id,
+            turn_deadline=view.turn_deadline,
+            placement=bool(view.rules.get("placement")),
+        )
 
     async def read_game(self, *, chatroom_id: uuid.UUID, viewer_subject_id: uuid.UUID | None) -> GameRead:
         """The room's game as the viewer may see it; may persist expired turns, so commit."""

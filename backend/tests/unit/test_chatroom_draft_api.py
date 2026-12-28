@@ -168,6 +168,7 @@ class TestWhichAgentIsTheCreatorsToKnow:
                         may_control_activities=False,
                         activity_type_allowlist=(),
                         may_read_drafts=True,
+                        plays_games=False,
                         may_read_canvas=False,
                         may_write_canvas=False,
                         classroom_role=ClassroomRole.NONE,

@@ -197,8 +197,11 @@ class ActivityContextProvider:
             _log.warning("activity group-name resolution failed; block keeps bare codes", exc_info=True)
             return {}
 
-    async def state(self, *, chatroom_id: uuid.UUID) -> str:
+    async def state(self, *, chatroom_id: uuid.UUID, reader_id: uuid.UUID | None = None) -> str:
         """The ``[Activity state]`` block ([R30.44]); never ``None``.
+
+        ``reader_id`` is the agent the block is for, so a seated agent is told which
+        seat is its own ([R30.54]).
 
         Always present on a room turn, because an absent block would leave the
         model to infer "not started" from silence, which is the inference this
@@ -224,7 +227,7 @@ class ActivityContextProvider:
                     names = await facade.resolve_member_group_names(sorted(group_ids))
             except Exception:
                 _log.warning("activity state group names failed; block keeps bare codes", exc_info=True)
-        return render_activity_state(state, group_names=names)
+        return render_activity_state(state, group_names=names, reader_id=reader_id)
 
     async def _digests_allowed(self, facade: ActivitiesFacade) -> bool:
         """Whether the platform policy still permits submission content in a prompt.
@@ -505,13 +508,20 @@ def _face(value: str) -> str:
     return _one_line(value)[:_TILE_FACE_MAX]
 
 
-def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[str]:
-    """The game section of the block: counts and the table, never a rack ([R30.55]).
+def _tile(tile: tuple[int, str]) -> str:
+    """A face with the id a move names it by, ``糹#12``."""
+    return f"{_face(tile[1])}#{tile[0]}"
 
-    Every figure comes from ``RoomGameState``, which has no field a hidden tile could
-    ride in. The faces printed are those of sets already on the shared table, each
-    capped, and the number of sets shown is bounded so a long game cannot crowd out
-    the rest of the block.
+
+def _game_lines(
+    game: RoomGameState, observed_at: dt.datetime | None, reader_id: uuid.UUID | None = None
+) -> list[str]:
+    """The game section of the block: the table and every hand, never the pile ([R30.54]).
+
+    Every figure comes from ``RoomGameState``, which carries no pile tile and no
+    staged arrangement. Faces are capped, each with its tile id so a seated agent
+    can name a move, and the number of sets shown is bounded so a long game cannot
+    crowd out the rest of the block.
     """
     joiner = "+" if game.unit == "component" else ""
     if game.unit == "component":
@@ -533,15 +543,25 @@ def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[st
                 if seconds > 0
                 else ", the turn clock has run out and the turn passes on the next read of the game"
             )
-        lines.append(f"Turn {game.turn}: {subject_code(game.to_move)} to move{left}.")
+        mover = "you" if reader_id is not None and game.to_move == reader_id else subject_code(game.to_move)
+        lines.append(f"Turn {game.turn}: {mover} to move{left}.")
     else:
         reason = (game.end_reason or "unknown").replace("_", " ")
         lines.append(f"The game has finished ({reason}) after {game.turn} turns.")
-    racks = ", ".join(f"{subject_code(subject)} holds {count}" for subject, count in game.racks)
     lines.append(
-        f"Tiles in hand (players see each other's tiles on the board; you are not shown them): {racks}. "
-        f"Tiles left to draw: {game.pile_count}."
+        "Tiles in hand, open to everyone, each written face#id"
+        f"{' (an agent seat is marked)' if game.agent_seats else ''}:"
     )
+    for index, (subject, count) in enumerate(game.racks):
+        who = subject_code(subject)
+        if reader_id is not None and subject == reader_id:
+            who += " (you)"
+        elif subject in game.agent_seats:
+            who += " (agent)"
+        held = game.hands[index] if index < len(game.hands) else ()
+        tiles = " ".join(_tile(t) for t in held)
+        lines.append(f"- {who} holds {count}{': ' + tiles if tiles else ''}")
+    lines.append(f"Tiles left to draw: {game.pile_count}.")
     if game.to_move is not None and game.turns_without_play > 0:
         stall = f"The last {game.turns_without_play} turns in a row placed nothing"
         if game.clock_outs_in_a_row > 0:
@@ -557,12 +577,18 @@ def _game_lines(game: RoomGameState, observed_at: dt.datetime | None) -> list[st
     shown = game.table[:STATE_MAX_GAME_SETS]
     lines.append(f"Sets on the table ({len(game.table)}):" if game.table else "The table is empty.")
     lines.extend(
-        f"- {joiner.join(_face(v) for v in tiles)}{_structure_note(game, index)}"
+        f"- {_set_text(game, index, tiles, joiner)}{_structure_note(game, index)}"
         for index, tiles in enumerate(shown)
     )
     if len(game.table) > len(shown):
         lines.append(f"({len(game.table) - len(shown)} more sets not shown.)")
     return lines
+
+
+def _set_text(game: RoomGameState, index: int, faces: tuple[str, ...], joiner: str) -> str:
+    if index < len(game.table_tiles):
+        return joiner.join(_tile(t) for t in game.table_tiles[index])
+    return joiner.join(_face(v) for v in faces)
 
 
 _STRUCTURE_NAMES = {"lr": "left-right", "tb": "top-bottom"}
@@ -620,7 +646,9 @@ def _assemble(head: list[str], sections: list[tuple[str, list[str]]], dropped: i
     return "\n".join(lines)
 
 
-def render_activity_state(state: RoomActivityState, *, group_names: Mapping[uuid.UUID, str]) -> str:
+def render_activity_state(
+    state: RoomActivityState, *, group_names: Mapping[uuid.UUID, str], reader_id: uuid.UUID | None = None
+) -> str:
     """Render ``[Activity state]`` within its row and token bounds ([R30.44])."""
     head = [STATE_HEADER, _STATE_PREAMBLE]
     if state.activation is None:
@@ -635,7 +663,7 @@ def render_activity_state(state: RoomActivityState, *, group_names: Mapping[uuid
     if is_individual_type(state.activity_type):
         head.append(_progress_line(state))
     if state.game is not None:
-        head.extend(_game_lines(state.game, state.observed_at))
+        head.extend(_game_lines(state.game, state.observed_at, reader_id))
 
     sections = _state_sections(state, group_names)
     total = sum(len(rows) for _, rows in sections)

@@ -656,9 +656,10 @@ class TestPeerTurn:
 
         assert result.status == "completed"
         assert result.message_id is None
-        # AC-12: no token stream on the room channel, only read-only tools.
+        # AC-12: no token stream on the room channel, only read-only tools, plus the
+        # game tools, which in a peer's turn only record a proposal ([R30.58]).
         assert seen["stream_room"] is None
-        assert seen["registry"].restricted == READ_ONLY_TOOL_NAMES
+        assert seen["registry"].restricted == READ_ONLY_TOOL_NAMES | {"play_game_tiles", "draw_game_tile"}
         assert seen["sent"] == []
         assert PublisherSpy.events("message.created") == []
         assert PublisherSpy.events("agent.finished") == [{"agent_id": str(agent.id)}]

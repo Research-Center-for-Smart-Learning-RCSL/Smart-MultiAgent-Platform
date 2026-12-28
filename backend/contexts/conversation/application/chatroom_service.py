@@ -628,6 +628,48 @@ class ChatroomService:
         )
         return True
 
+    async def set_agent_game_seat(
+        self,
+        *,
+        chatroom_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        plays: bool,
+        actor_user_id: uuid.UUID,
+        actor_ip: str | None,
+        request_id: uuid.UUID | None = None,
+    ) -> Literal["written", "unchanged", "not_bound", "observer"]:
+        """Seat or unseat one bound agent in this room's game rounds ([R30.58]).
+
+        The row lock holds the binding role still while the write checks it. A
+        round already running keeps its pinned roster; the switch affects the next.
+        """
+        roles = await self._agents.locked_roles(chatroom_id=chatroom_id, agent_id=agent_id)
+        if roles is None:
+            return "not_bound"
+        role, _classroom = roles
+        if plays and role is ChatroomAgentRole.OBSERVER:
+            return "observer"
+        current = await self._agents.plays_games(chatroom_id=chatroom_id, agent_id=agent_id)
+        if current is plays:
+            return "unchanged"
+        if not await self._agents.set_plays_games(
+            chatroom_id=chatroom_id, agent_id=agent_id, expected_role=role, plays=plays
+        ):
+            return "not_bound"
+        await audit.emit(
+            self._db,
+            audit.AuditEvent(
+                action="chatroom.agent_game_seat_changed",
+                actor_user_id=actor_user_id,
+                actor_ip=actor_ip,
+                resource_type="chatroom_agent",
+                resource_id=chatroom_id,
+                metadata={"agent_id": str(agent_id), "plays_games": plays},
+                request_id=request_id,
+            ),
+        )
+        return "written"
+
     async def set_agent_draft_grant(
         self,
         *,

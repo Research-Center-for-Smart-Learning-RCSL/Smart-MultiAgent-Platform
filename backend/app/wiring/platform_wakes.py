@@ -15,10 +15,11 @@ from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from contexts.activities.interfaces.facade import ActivitiesFacade, PlatformActivityEvent
+from contexts.activities.interfaces.facade import ActivitiesFacade, GameTurnDue, PlatformActivityEvent
 from contexts.conversation.interfaces import RECONNECT_GRACE_SECONDS
+from contexts.orchestration.domain.models import GAME_TURN_TRIGGER
 from contexts.orchestration.interfaces.facade import OrchestrationFacade, PlatformWake
-from shared_kernel.auth.clients import get_redis
+from shared_kernel.auth.clients import get_redis, now
 from shared_kernel.db.session import async_session
 from shared_kernel.queue import enqueue
 
@@ -28,6 +29,7 @@ TRIGGER_CLASS_START = "class_start"
 TRIGGER_ACTIVITY_DEADLINE = "activity_deadline"
 TRIGGER_ALL_SUBMITTED = "all_submitted"
 TRIGGER_SUBMISSION_RECEIVED = "submission_received"
+TRIGGER_GAME_TURN = GAME_TURN_TRIGGER
 
 #: One submission wake per activation per window ([R15.28]): a class submitting
 #: together wakes its teacher once, at the end, not once per student.
@@ -177,6 +179,55 @@ async def run_submission_wake(
         return await wake_for_activity_event(db, event, TRIGGER_SUBMISSION_RECEIVED)
 
 
+def _game_turn_notice(due: GameTurnDue) -> str:
+    seconds = max(0, int((due.turn_deadline - now()).total_seconds()))
+    return (
+        f"It is your turn in the game (turn {due.turn}). You hold a seat: play sets from your "
+        f"rack or draw one tile with the game tools before the turn clock runs out, about "
+        f"{seconds} seconds from now, and say in one short sentence what you did."
+    )
+
+
+async def dispatch_game_turn(db: AsyncSession, chatroom_id: uuid.UUID) -> bool:
+    """Wake the seated agent whose game turn has just started ([R30.58]).
+
+    Post-commit and best-effort: the move that passed the turn stands whatever
+    happens here. One job per game version, so every caller that moved the turn
+    can call this without coordinating. True when a wake was queued.
+    """
+    try:
+        due = await ActivitiesFacade(db).game_turn_due(chatroom_id)
+        if due is None:
+            return False
+        current = await OrchestrationFacade(db).room_wakeup(agent_id=due.agent_id, room_id=chatroom_id)
+        if current is None or current.is_observer:
+            return False
+        queued = await enqueue(
+            "wakeup_agent",
+            str(due.agent_id),
+            str(chatroom_id),
+            TRIGGER_GAME_TURN,
+            None,
+            str(current.state.binding_id),
+            _game_turn_notice(due),
+            _job_id=f"game_turn:{due.activation_id}:{due.version}",
+        )
+        return queued is not None
+    except Exception:
+        _log.warning("game turn wake could not be queued for room %s", chatroom_id, exc_info=True)
+        return False
+
+
+async def check_game_turn(chatroom_id: uuid.UUID) -> bool:
+    """:func:`dispatch_game_turn` in a session of its own."""
+    try:
+        async with async_session() as db:
+            return await dispatch_game_turn(db, chatroom_id)
+    except Exception:
+        _log.warning("game turn wake could not run for room %s", chatroom_id, exc_info=True)
+        return False
+
+
 async def schedule_leave_recheck(chatroom_id: uuid.UUID) -> None:
     """[R15.28]: a participant's last connection closed. Checking now would find them
     reconnecting, so the check runs once the grace has run out. A lost enqueue
@@ -197,10 +248,13 @@ __all__ = [
     "TRIGGER_ACTIVITY_DEADLINE",
     "TRIGGER_ALL_SUBMITTED",
     "TRIGGER_CLASS_START",
+    "TRIGGER_GAME_TURN",
     "TRIGGER_SUBMISSION_RECEIVED",
     "check_all_submitted",
+    "check_game_turn",
     "check_submission_received",
     "dispatch_all_submitted",
+    "dispatch_game_turn",
     "dispatch_submission_received",
     "enqueue_platform_wake",
     "run_submission_wake",

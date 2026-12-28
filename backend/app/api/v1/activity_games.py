@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.wiring.platform_wakes import dispatch_game_turn
 from contexts.activities.domain.game.errors import GameNotFound
 from contexts.activities.interfaces.broadcast import dispatch_game_staged, dispatch_game_updated
 from contexts.activities.interfaces.facade import (
@@ -118,6 +119,8 @@ class SeatOut(BaseModel):
     rack_count: int
     #: Hands are open to the room ([R30.52]): every seat's tiles, for every reader.
     tiles: list[TileOut]
+    #: A seated agent ([R30.58]), which the board marks.
+    is_agent: bool = False
 
 
 class GameRulesOut(BaseModel):
@@ -300,6 +303,7 @@ def _state_out(view: GameView) -> GameStateOut:
                 is_guest=s.is_guest,
                 rack_count=s.rack_count,
                 tiles=_tiles(s.tiles) if s.tiles is not None else [],
+                is_agent=s.is_agent,
             )
             for s in view.seats
         ],
@@ -365,6 +369,7 @@ async def get_activity_game(
     await db.commit()
     if result.changed:
         await dispatch_game_updated(chatroom_id, result.view.activation_id, result.view.version)
+        await dispatch_game_turn(db, chatroom_id)
     return _state_out(result.view)
 
 
@@ -397,6 +402,7 @@ async def play_activity_game(
     await db.commit()
     view = result.view
     await dispatch_game_updated(chatroom_id, view.activation_id, view.version)
+    await dispatch_game_turn(db, chatroom_id)
     rejection = result.rejection
     return GamePlayOutcomeOut(
         accepted=rejection is None,
@@ -449,4 +455,5 @@ async def draw_activity_game(
     )
     await db.commit()
     await dispatch_game_updated(chatroom_id, view.activation_id, view.version)
+    await dispatch_game_turn(db, chatroom_id)
     return _state_out(view)
