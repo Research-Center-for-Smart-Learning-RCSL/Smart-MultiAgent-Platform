@@ -859,6 +859,29 @@ class TestActivityStateRendering:
         assert text.splitlines()[0] == STATE_HEADER
         assert text.endswith(STATE_NEVER_RUN)
 
+    def test_before_a_round_the_agents_seated_for_games_are_counted(self) -> None:
+        """[R30.58]: a teacher agent counting seats before a game must know agents take some."""
+        reader, other = uuid.uuid4(), uuid.uuid4()
+        never = render_activity_state(
+            RoomActivityState(activation=None, seated_agents=(other, reader)),
+            group_names={},
+            reader_id=reader,
+        )
+        assert "Agent seats: 2 agent(s)" in never.splitlines()[-1]
+        assert "You are one of them." in never
+        ended = render_activity_state(
+            RoomActivityState(
+                activation=_activation(status=ActivationStatus.ENDED, ended_at=_ENDED),
+                activity_type=_activity_type(),
+                seated_agents=(other,),
+            ),
+            group_names={},
+            reader_id=reader,
+        )
+        assert "Agent seats: 1 agent(s)" in ended
+        assert "You are one of them." not in ended
+        assert "Agent seats" not in render_activity_state(RoomActivityState(activation=None), group_names={})
+
     def test_an_active_individual_activity_names_type_mode_and_start(self) -> None:
         state = RoomActivityState(activation=_activation(), activity_type=_activity_type())
         text = render_activity_state(state, group_names={})
@@ -1066,14 +1089,19 @@ class TestActivityStateProvider:
             current_for_rooms=AsyncMock(return_value={ended.chatroom_id: ended})
         )
         facade._type_repo = MagicMock(get=AsyncMock(return_value=_activity_type()))
+        seated = (uuid.uuid4(),)
         with (
             patch("contexts.activities.interfaces.facade.GroupProposalRepository") as proposals,
             patch("contexts.activities.interfaces.facade.ActivitySubmissionRepository") as submissions,
+            patch("contexts.activities.interfaces.facade.PlatformActivityEvents") as events,
         ):
+            events.return_value.game_player_agents = AsyncMock(return_value=seated)
             state = await facade.room_activity_state(ended.chatroom_id)
 
         assert state.activation is ended
         assert (state.open_proposals, state.settled_proposals, state.submitted_groups) == ((), (), ())
+        # Between rounds the agents seated for games are carried ([R30.58]).
+        assert state.seated_agents == seated
         proposals.assert_not_called()
         submissions.assert_not_called()
 

@@ -606,11 +606,15 @@ class ActivitiesFacade:
         observed_at = now()
         current = (await self._activation_repo.current_for_rooms([chatroom_id])).get(chatroom_id)
         if current is None:
-            return RoomActivityState(activation=None, observed_at=observed_at)
+            seated = await PlatformActivityEvents(self._db).game_player_agents(chatroom_id)
+            return RoomActivityState(activation=None, observed_at=observed_at, seated_agents=seated)
         activity_type = await self._type_repo.get(current.activity_type_id)
         if current.status is not ActivationStatus.ACTIVE:
             # An ended activation's proposals and submissions are not rendered.
-            return RoomActivityState(activation=current, activity_type=activity_type, observed_at=observed_at)
+            seated = await PlatformActivityEvents(self._db).game_player_agents(chatroom_id)
+            return RoomActivityState(
+                activation=current, activity_type=activity_type, observed_at=observed_at, seated_agents=seated
+            )
         proposals = await GroupProposalRepository(self._db).state_for_activation(
             chatroom_id=chatroom_id, activation_id=current.id
         )
