@@ -1,6 +1,6 @@
 ---
 type: feature
-status: approved
+status: in-progress
 created: 2026-12-28
 requirements: [R15.28, R30.39, R30.51, R30.52, R30.53, R30.54, R30.56, R33.10, R34.06]
 depends_on: []
@@ -272,4 +272,61 @@ None.
 
 ## 15. Deviation Log
 
+- D-1: The switch route takes `{plays_games}` rather than `{granted}`, matching the field
+  the binding listing returns, and the roster read is named `game_player_agents`
+  (`ConversationFacade`, `PlatformActivityEvents`) rather than `game_seat_agents`.
+- D-2: The wake helper is `dispatch_game_turn(db, chatroom_id)` with a session-owning
+  `check_game_turn(chatroom_id)` in `app/wiring/platform_wakes.py`, rather than
+  `wake_game_seat(chatroom_id, activation_id)`; it reads the seat on turn itself. The
+  routes call it directly. The turn engine is a context and cannot import the wiring, so
+  an agent's own move, an approved peer move and a round an agent started enqueue a
+  `check_game_turn` worker job instead. The wake for an expired turn comes through the
+  expiring read route, which is where the clock is resolved.
+- D-3: The dashboard leaves agent seats out in the queries themselves
+  (`round_aggregates`, `round_subject_counts`, `timeseries_for_rooms`,
+  `creativity_for_rooms`, `subjects_for_activations`), so an agent's turns neither count
+  as student submissions nor reach the dashboard's subject kinds.
+- D-4: When a held peer reply carries a proposed move, the teacher agent's review turn is
+  also given the activity-state block, so the move can be judged against the table and
+  the peer's rack.
+- D-5: The board marks an agent seat by naming it "{name} (agent)" wherever a seat is
+  named (seat list, turn line, staging and move lines) rather than with a separate badge
+  element. The type form switch is an `SCheckbox` like its placement neighbour, and the
+  room switch an `SToggle` like the other per-binding switches.
+- D-6: An agent's move commits in a session of its own at the moment the tool runs, and
+  the room is told and the next seat checked right then, rather than on the turn's
+  session drained after the reply commits as the activity tools are. The security audit
+  found that the turn's session would hold the activation and game row locks through the
+  agent's remaining tool rounds and final model call, so the next player's move could wait
+  up to the 30-second statement timeout while that player's clock ran. A move therefore
+  stands even if the agent's turn later fails. The approved peer move uses the same path
+  and records `mcp.tool_invoked` with source `peer_review_approved` and the review id.
+- D-7: The dashboard's class progress count (`count_for_activation`) and the attempt
+  summary table (`attempt_summary_rows`) also leave agent seats out, which D-3 had missed.
+- D-8: Changing a binding's role clears its game seat, as it already resets the classroom
+  role; a seated agent switched to observer mid-round is offered no game tools, since an
+  observer turn never builds them.
+
 ## 16. Follow-ups
+
+- FU-1: A participant can talk a seated agent that is not a peer into playing named tiles
+  from its own rack, since every rack is in its prompt and no reviewer checks its move.
+  The reach is bounded to that agent's own seat and turn (spec section 8). If the study
+  needs agent moves free of student steering, require teacher review for every seated
+  agent or limit the seat switch to peer bindings.
+- FU-2: There is no per-game cap on the seated agent's model turns; each game version
+  can wake it once, bounded only by the game's own end and the per-room turn bucket. On a
+  BYO-key platform the agent's owner pays for every one.
+- FU-3: A peer whose turn ends with an empty reply loses its proposed move, because the
+  move rides on the held reply; the turn clock then draws for it.
+- FU-4: Seat kind is carried as two booleans (`is_agent`, `is_guest`) in several places
+  instead of one kind value, and the agent game view repeats the hands in parallel
+  containers (`hands`, `agent_seats`); both are workable but invite drift.
+- FU-5: `ActivitiesFacade.game_turn_due` runs on every turn of every agent in a room with
+  a running game, to decide whether to offer the game tools. It is one indexed read, but
+  could be skipped for bindings without `plays_games`.
+- FU-6: `turn_engine.py` keeps growing; the game seat's prompt and review pieces could move
+  beside `game_tools.py` with the rest of the per-trigger code when that file is split.
+- FU-7: A legacy local-function tool named `play_game_tiles` or `draw_game_tile`, created
+  before the names were reserved, would shadow the built-in and pass the peer restriction
+  by name. Check the staging and production databases for such rows before enabling seats.
