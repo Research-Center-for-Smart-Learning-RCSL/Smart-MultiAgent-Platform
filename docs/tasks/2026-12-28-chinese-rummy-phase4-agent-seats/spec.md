@@ -1,6 +1,6 @@
 ---
 type: feature
-status: in-progress
+status: implemented
 created: 2026-12-28
 requirements: [R15.28, R30.39, R30.51, R30.52, R30.53, R30.54, R30.56, R33.10, R34.06]
 depends_on: []
@@ -209,19 +209,19 @@ migration downgrade drops the column.
 
 ## 11. Acceptance Criteria
 
-- [ ] AC-1: A game type stores `agent_seats`; it is false by default and the type form can turn it on for game types.
-- [ ] AC-2: The room creator can set and clear "plays in games" on a normal binding; an observer binding and a non-creator are refused.
-- [ ] AC-3: With agent seats allowed and one binding playing, a round deals a seat to that agent; with the type disallowing them, the agent gets none.
-- [ ] AC-4: A round with one connected human and one seated agent starts; a round with no human is refused.
-- [ ] AC-5: When the turn passes to an agent seat (start, play, draw, expiry), exactly one `game_turn` wake is enqueued for that agent per game version.
-- [ ] AC-6: A seated non-peer agent's `play_game_tiles` commits a valid play, and an invalid one is a penalty draw recorded as an attempt; `draw_game_tile` draws; both refuse when it is not the agent's turn.
-- [ ] AC-7: A seated peer agent's tool call writes nothing; the proposal is shown in the teacher's review block; on approve or modify the move is played on the peer's seat after the message is posted; on reject nothing is played.
-- [ ] AC-8: The activity-state block shows every seat's tiles to any agent and marks the reader's own seat; staging and the pile stay hidden.
-- [ ] AC-9: The board marks an agent seat with an agent badge, including on the turn line.
-- [ ] AC-10: The research export labels an agent seat's kind `agent` and its submissions as the agent's; the dashboard does not list an agent as a student.
-- [ ] AC-11: Migration 0118 upgrades and downgrades cleanly.
-- [ ] AC-12: The Rummy pack prompts describe open hands and the seat; the course types allow agent seats.
-- [ ] AC-13: On staging, a room with two students, a TA and a seated SA plays a round in which the SA proposes, the TA approves and the move appears on the board.
+- [x] AC-1: A game type stores `agent_seats`; it is false by default and the type form can turn it on for game types.
+- [x] AC-2: The room creator can set and clear "plays in games" on a normal binding; an observer binding and a non-creator are refused.
+- [x] AC-3: With agent seats allowed and one binding playing, a round deals a seat to that agent; with the type disallowing them, the agent gets none.
+- [x] AC-4: A round with one connected human and one seated agent starts; a round with no human is refused.
+- [x] AC-5: When the turn passes to an agent seat (start, play, draw, expiry), exactly one `game_turn` wake is enqueued for that agent per game version.
+- [x] AC-6: A seated non-peer agent's `play_game_tiles` commits a valid play, and an invalid one is a penalty draw recorded as an attempt; `draw_game_tile` draws; both refuse when it is not the agent's turn.
+- [x] AC-7: A seated peer agent's tool call writes nothing; the proposal is shown in the teacher's review block; on approve or modify the move is played on the peer's seat after the message is posted; on reject nothing is played.
+- [x] AC-8: The activity-state block shows every seat's tiles to any agent and marks the reader's own seat; staging and the pile stay hidden.
+- [x] AC-9: The board marks an agent seat with an agent badge, including on the turn line.
+- [x] AC-10: The research export labels an agent seat's kind `agent` and its submissions as the agent's; the dashboard does not list an agent as a student.
+- [x] AC-11: Migration 0118 upgrades and downgrades cleanly.
+- [x] AC-12: The Rummy pack prompts describe open hands and the seat; the course types allow agent seats.
+- [x] AC-13: On staging, a room with two students, a TA and a seated SA plays a round in which the SA proposes, the TA approves and the move appears on the board.
 
 ## 12. Test Plan
 
@@ -337,4 +337,30 @@ None.
   beside `game_tools.py` with the rest of the per-trigger code when that file is split.
 - FU-7: A legacy local-function tool named `play_game_tiles` or `draw_game_tile`, created
   before the names were reserved, would shadow the built-in and pass the peer restriction
-  by name. Check the staging and production databases for such rows before enabling seats.
+  by name. Check the production database for such rows before enabling seats; staging has
+  no local-function tools at all (checked 2026-12-28).
+- FU-8: In the staging run the peer agent proposed the same illegal component play three
+  times (口 over 召, described as 刀 over 口), and the teacher agent rejected it each time.
+  Its legal moves were all draws, approved and played. Whether a seated agent can find a
+  legal set from the open racks is a prompt and model question for the study, not a
+  platform defect; the fixed three-seat deals with a six-tile pile also stall within a few
+  draw-only turns.
+- FU-9: The downgrade guard of migration 0118, which refuses while agent rows exist, was
+  not exercised; the round trip ran on an empty database.
+
+## 17. Verification Record
+
+AC-1 to AC-10 and AC-12 are covered by the tests named in section 12, which passed in CI on
+PR #354 and PR #355. AC-11: 0118 upgraded on CI and on staging, and on 2026-12-28 a fresh
+throwaway database on the staging server went 0118 to 0117 and back to 0118 cleanly.
+
+AC-13 ran on staging on 2026-12-28 in a verification room with two scripted guests, the
+teacher agent with activity control and the peer agent seated. After PR #355 the teacher
+agent counted the seated peer and started the components round itself; the seat list
+showed the peer as an agent seat. On its turns the peer was woken by `game_turn`, proposed
+a move, and the teacher agent reviewed it with the move in tile faces. Two proposed draws
+were approved and played on the peer's seat after the reply posted, each recorded as
+`mcp.tool_invoked` with source `peer_review_approved` and its review id. Three proposed
+illegal plays were rejected and nothing was played. One draw approved after the turn clock
+had passed the turn and the round had ended was refused and not played. The round ended as
+stalled when the pile ran out. The same run surfaced D-9, fixed in PR #355.
