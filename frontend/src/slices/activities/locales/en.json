@@ -215,7 +215,10 @@
       "defaultTimeLimitInvalid": "Enter a whole number of minutes from 1 to 180, or leave it blank.",
       "placement": "Component placement",
       "placementLabel": "Judge each set on the order and shape of its character",
-      "placementHelp": "When on, a set must put its components in the order they are read and say whether they sit left-right or top-bottom, so 召 and 叨 are different sets. A round keeps the setting it started with."
+      "placementHelp": "When on, a set must put its components in the order they are read and say whether they sit left-right or top-bottom, so 召 and 叨 are different sets. A round keeps the setting it started with.",
+      "agentSeats": "Agent players",
+      "agentSeatsLabel": "Let agents hold a seat in this game",
+      "agentSeatsHelp": "When on, the room creator can seat chosen agents in each round, after the people in the room. A round needs at least one person and keeps the seats it started with."
     },
     "countdown": {
       "minutesLeft": "{n} min left",
@@ -287,6 +290,7 @@
       "seatCount": "{name}: {count} left",
       "playerFallback": "Player {n}",
       "you": "{name} (you)",
+      "agentSeat": "{name} (agent)",
       "table": "Table",
       "tableEmpty": "No sets on the table yet.",
       "rack": "Your tiles",

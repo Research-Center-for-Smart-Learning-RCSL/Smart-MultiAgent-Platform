@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { TileOut } from './TileOut';
 export type SeatOut = {
+    is_agent?: boolean;
     is_guest: boolean;
     rack_count: number;
     seat: number;

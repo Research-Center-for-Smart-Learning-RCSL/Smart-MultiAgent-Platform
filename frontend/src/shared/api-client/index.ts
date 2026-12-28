@@ -59,6 +59,7 @@ export type { AgentConceptMapCoverageOut } from './models/AgentConceptMapCoverag
 export type { AgentCreateIn } from './models/AgentCreateIn';
 export type { AgentDraftAccessIn } from './models/AgentDraftAccessIn';
 export type { AgentEffort } from './models/AgentEffort';
+export type { AgentGameSeatIn } from './models/AgentGameSeatIn';
 export type { AgentGroupCreateIn } from './models/AgentGroupCreateIn';
 export type { AgentGroupMemberIn } from './models/AgentGroupMemberIn';
 export type { AgentGroupMemberReadOut } from './models/AgentGroupMemberReadOut';

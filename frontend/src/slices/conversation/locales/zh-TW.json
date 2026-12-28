@@ -378,6 +378,7 @@
       "activityControlFailed": "無法更新這個代理的活動控制設定。",
       "activityControlNeedsTypes": "授權前請至少勾選一個活動。",
       "draftAccessFailed": "無法更新這個代理讀取未送出文字的權限。",
+      "gameSeatFailed": "無法變更這個代理是否參與遊戲。",
       "canvasAccessFailed": "無法更新此代理的畫布讀取權限。",
       "canvasWriteAccessFailed": "無法更新此代理的畫布寫入權限。",
       "allowMemberGroups": "指定成員分組",
@@ -460,6 +461,10 @@
       "confirmBody": "這個代理將可以讀取這間討論室裡大家送出前正在打的字，包括還沒寫完的活動作答。討論室裡的每個人都會看到一個提示，知道它讀得到。只把這個權限給你願意向學生說明的代理。",
       "confirmBodyUndisclosed": "這個代理將可以讀取這間討論室裡大家送出前正在打的字，包括還沒寫完的活動作答。這間討論室目前**不會**告訴他們這件事，室內沒有人會知道。",
       "confirmAction": "給予權限"
+    },
+    "gameSeat": {
+      "label": "參與遊戲",
+      "help": "在允許代理玩家的活動類型中，讓這個代理在每一局入座，排在房內真人之後。已開始的一局不受影響。"
     },
     "system": {
       "activityStarted": "活動「{name}」開始",

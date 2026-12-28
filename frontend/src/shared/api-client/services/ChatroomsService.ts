@@ -9,6 +9,7 @@ import type { AgentCanvasAccessIn } from '../models/AgentCanvasAccessIn';
 import type { AgentCanvasWriteAccessIn } from '../models/AgentCanvasWriteAccessIn';
 import type { AgentClassroomRoleIn } from '../models/AgentClassroomRoleIn';
 import type { AgentDraftAccessIn } from '../models/AgentDraftAccessIn';
+import type { AgentGameSeatIn } from '../models/AgentGameSeatIn';
 import type { AgentLabelOut } from '../models/AgentLabelOut';
 import type { AgentRef } from '../models/AgentRef';
 import type { AgentRolePatchIn } from '../models/AgentRolePatchIn';
@@ -487,6 +488,39 @@ export class ChatroomsService {
         return __request(OpenAPI, {
             method: 'PATCH',
             url: '/api/chatrooms/{chatroom_id}/agents/{agent_id}/draft-access',
+            path: {
+                'chatroom_id': chatroomId,
+                'agent_id': agentId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Request Validation Problem`,
+            },
+        });
+    }
+    /**
+     * Patch Chatroom Agent Game Seat
+     * Seat a bound agent in this room's game rounds ([R30.58]).
+     *
+     * Creator-gated like every other decision about this room's bindings. Its own
+     * route, like ``draft-access``, so the audit trail carries one action per
+     * decision. A round already running keeps its roster.
+     * @returns void
+     * @throws ApiError
+     */
+    public static patchChatroomAgentGameSeatApiChatroomsChatroomIdAgentsAgentIdGameSeatPatch({
+        chatroomId,
+        agentId,
+        requestBody,
+    }: {
+        chatroomId: string,
+        agentId: string,
+        requestBody: AgentGameSeatIn,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'PATCH',
+            url: '/api/chatrooms/{chatroom_id}/agents/{agent_id}/game-seat',
             path: {
                 'chatroom_id': chatroomId,
                 'agent_id': agentId,

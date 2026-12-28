@@ -13,6 +13,7 @@ export type AgentRef = {
     may_read_drafts?: (boolean | null);
     may_write_canvas?: (boolean | null);
     name?: (string | null);
+    plays_games?: (boolean | null);
     role?: ('normal' | 'observer' | null);
 };
 

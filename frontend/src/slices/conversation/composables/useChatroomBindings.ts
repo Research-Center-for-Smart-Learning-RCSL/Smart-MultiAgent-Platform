@@ -20,6 +20,7 @@ import {
   setChatroomAgentCanvasWriteAccess,
   setChatroomAgentClassroomRole,
   setChatroomAgentDraftAccess,
+  setChatroomAgentGameSeat,
   setChatroomAgentRole,
   setChatroomAgentAppearance,
   type ClassroomRole,
@@ -43,6 +44,8 @@ export interface BoundAgent {
   // Live draft reading ([R32.03]), creator-only on the same terms and with the
   // same three-state meaning: `undefined` is "you are not told".
   may_read_drafts?: boolean
+  // Seated in game rounds of types that allow agent seats ([R30.58]); creator-only.
+  plays_games?: boolean
   may_read_canvas?: boolean
   may_write_canvas?: boolean
   // [R34.01], creator-only with the same three-state meaning.
@@ -96,6 +99,7 @@ export function useChatroomBindings(
   // so one record would invite reading a missing half as "false" rather than as
   // "not told".
   const boundDraftGrants = ref<Record<string, boolean | undefined>>({})
+  const boundGameSeats = ref<Record<string, boolean | undefined>>({})
   const boundCanvasGrants = ref<Record<string, boolean | undefined>>({})
   const boundCanvasWriteGrants = ref<Record<string, boolean | undefined>>({})
   const boundClassroomRoles = ref<Record<string, ClassroomRole | undefined>>({})
@@ -145,6 +149,7 @@ export function useChatroomBindings(
         const role = boundRoles.value[a.id]
         const grant = boundGrants.value[a.id]
         const draftGrant = boundDraftGrants.value[a.id]
+        const gameSeat = boundGameSeats.value[a.id]
         const canvasGrant = boundCanvasGrants.value[a.id]
         const canvasWriteGrant = boundCanvasWriteGrants.value[a.id]
         const classroomRole = boundClassroomRoles.value[a.id]
@@ -158,6 +163,7 @@ export function useChatroomBindings(
             activity_type_allowlist: grant.typeIds,
           }),
           ...(draftGrant !== undefined && { may_read_drafts: draftGrant }),
+          ...(gameSeat !== undefined && { plays_games: gameSeat }),
           ...(canvasGrant !== undefined && { may_read_canvas: canvasGrant }),
           ...(canvasWriteGrant !== undefined && { may_write_canvas: canvasWriteGrant }),
           ...(classroomRole !== undefined && { classroom_role: classroomRole }),
@@ -206,6 +212,7 @@ export function useChatroomBindings(
       boundDraftGrants.value = Object.fromEntries(
         bound.map((b) => [b.agent_id, b.may_read_drafts]),
       )
+      boundGameSeats.value = Object.fromEntries(bound.map((b) => [b.agent_id, b.plays_games]))
       boundCanvasGrants.value = Object.fromEntries(
         bound.map((b) => [b.agent_id, b.may_read_canvas]),
       )
@@ -312,6 +319,20 @@ export function useChatroomBindings(
     }
   }
 
+  async function onSetGameSeat(agentId: string, plays: boolean): Promise<void> {
+    if (bindingBusy.value) return
+    bindingBusy.value = true
+    bindingError.value = null
+    try {
+      await setChatroomAgentGameSeat(chatroomId, agentId, plays)
+      await loadBindings()
+    } catch {
+      bindingError.value = 'conversation.settings.gameSeatFailed'
+    } finally {
+      bindingBusy.value = false
+    }
+  }
+
   async function onSetCanvasAccess(agentId: string, granted: boolean): Promise<void> {
     if (bindingBusy.value) return
     bindingBusy.value = true
@@ -411,6 +432,7 @@ export function useChatroomBindings(
     onRemoveAgent,
     onSetActivityControl,
     onSetDraftAccess,
+    onSetGameSeat,
     onSetCanvasAccess,
     onSetCanvasWriteAccess,
     onSetClassroomRole,

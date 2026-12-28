@@ -215,7 +215,10 @@
       "defaultTimeLimitInvalid": "請輸入 1 到 180 之間的整數分鐘數，或留空。",
       "placement": "部件位置",
       "placementLabel": "判定每組部件的順序與左右／上下結構",
-      "placementHelp": "開啟後，一組部件要照字裡的順序排，並選左右或上下，所以「召」和「叨」是不同的組。已開始的一局沿用開始時的設定。"
+      "placementHelp": "開啟後，一組部件要照字裡的順序排，並選左右或上下，所以「召」和「叨」是不同的組。已開始的一局沿用開始時的設定。",
+      "agentSeats": "代理玩家",
+      "agentSeatsLabel": "允許代理在這個遊戲中入座",
+      "agentSeatsHelp": "開啟後，房間建立者可以讓選定的代理在每一局入座，排在房內真人之後。每局至少需要一位真人，開局後座位不再變動。"
     },
     "countdown": {
       "minutesLeft": "剩餘 {n} 分鐘",
@@ -287,6 +290,7 @@
       "seatCount": "{name}：剩 {count} 張",
       "playerFallback": "玩家 {n}",
       "you": "{name}（你）",
+      "agentSeat": "{name}（代理）",
       "table": "桌面",
       "tableEmpty": "桌面上還沒有任何組合。",
       "rack": "你的牌",

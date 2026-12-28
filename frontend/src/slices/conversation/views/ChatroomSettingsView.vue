@@ -136,6 +136,7 @@ const {
   onSetCanvasWriteAccess,
   onSetClassroomRole,
   onSetDraftAccess,
+  onSetGameSeat,
   onSetRole,
   onSetBubbleColor,
 } = useChatroomBindings(chatroomId, () => room.value, {
@@ -860,6 +861,24 @@ watchEffect(() => {
               :disclosed="flags.disclose_drafts"
               @save="(granted) => onSetDraftAccess(agent.id, granted)"
             />
+            <!-- Game seats ([R30.58]): creator-only, never for an observer. -->
+            <div
+              v-if="isCreator && agent.role !== 'observer' && agent.plays_games !== undefined"
+              class="agent-game-seat"
+            >
+              <SToggle
+                :model-value="agent.plays_games"
+                size="sm"
+                :disabled="bindingBusy"
+                data-testid="agent-game-seat"
+                @update:model-value="(plays: boolean) => onSetGameSeat(agent.id, plays)"
+              >
+                {{ t('conversation.gameSeat.label') }}
+              </SToggle>
+              <p class="access-row__desc">
+                {{ t('conversation.gameSeat.help') }}
+              </p>
+            </div>
             <AgentCanvasAccess
               v-if="isCreator"
               :agent="agent"
@@ -1144,5 +1163,11 @@ watchEffect(() => {
   justify-content: space-between;
   gap: var(--space-4);
   padding: var(--space-3) 0;
+}
+.agent-game-seat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
 }
 </style>

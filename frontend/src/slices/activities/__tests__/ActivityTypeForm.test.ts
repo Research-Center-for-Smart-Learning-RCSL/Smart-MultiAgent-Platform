@@ -1000,3 +1000,47 @@ describe('ActivityTypeForm — component placement (Chinese Rummy phase 3, AC-6)
     expect(await submit(untouched)).not.toHaveProperty('game_config')
   })
 })
+
+describe('ActivityTypeForm — agent seats (Chinese Rummy phase 4, AC-1)', () => {
+  const GAME = { unit: 'character', min_set_size: 2, turn_seconds: 180, lexicon: 'characters' }
+
+  async function mountEdit(gameConfig: Record<string, unknown> | null) {
+    updateMock.mockResolvedValue({ id: 't1' })
+    const wrapper = await renderView(ActivityTypeForm, {
+      props: { projectId: 'p1', open: true, editType: { ...EDIT_TYPE, game_config: gameConfig } },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  async function submit(wrapper: Awaited<ReturnType<typeof mountEdit>>) {
+    await wrapper.find('form').trigger('submit')
+    await vi.waitFor(() => expect(updateMock).toHaveBeenCalled())
+    return updateMock.mock.calls[0][2]
+  }
+
+  const BOX = '[data-testid="type-game-agent-seats"] input[type="checkbox"]'
+
+  it('offers the switch on any game type and on nothing else', async () => {
+    expect((await mountEdit(GAME)).find(BOX).exists()).toBe(true)
+    expect((await mountEdit({ ...GAME, unit: 'component' })).find(BOX).exists()).toBe(true)
+    expect((await mountEdit(null)).find(BOX).exists()).toBe(false)
+  })
+
+  it('turns agent seats on and off, sending the rest of the config as stored', async () => {
+    const on = await mountEdit(GAME)
+    await on.find(BOX).trigger('change')
+    await flushPromises()
+    expect((await submit(on)).game_config).toEqual({ ...GAME, agent_seats: true })
+
+    updateMock.mockReset()
+    const off = await mountEdit({ ...GAME, agent_seats: true })
+    expect((off.find(BOX).element as HTMLInputElement).checked).toBe(true)
+    await off.find(BOX).trigger('change')
+    await flushPromises()
+    expect((await submit(off)).game_config).toEqual(GAME)
+
+    updateMock.mockReset()
+    expect(await submit(await mountEdit({ ...GAME, agent_seats: true }))).not.toHaveProperty('game_config')
+  })
+})

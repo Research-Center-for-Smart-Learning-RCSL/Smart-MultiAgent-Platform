@@ -91,7 +91,10 @@ function face(id: number): string {
 function seatName(seat: number, subjectId: string): string {
   const named = props.participantNames[subjectId]
   const base = named ?? t('activities.game.playerFallback', { n: seat + 1 })
-  return seat === state.value?.my_seat ? t('activities.game.you', { name: base }) : base
+  if (seat === state.value?.my_seat) return t('activities.game.you', { name: base })
+  // A seated agent is marked wherever a seat is named ([R30.58]).
+  const isAgent = state.value?.seats.some((s) => s.seat === seat && s.is_agent) ?? false
+  return isAgent ? t('activities.game.agentSeat', { name: base }) : base
 }
 
 const turnLine = computed(() => {

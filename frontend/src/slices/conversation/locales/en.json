@@ -378,6 +378,7 @@
       "activityControlFailed": "Could not update activity control for this agent.",
       "activityControlNeedsTypes": "Pick at least one activity before granting control.",
       "draftAccessFailed": "Could not update unsent-text permission for this agent.",
+      "gameSeatFailed": "Could not change whether this agent plays in games.",
       "canvasAccessFailed": "Could not update canvas reading permission for this agent.",
       "canvasWriteAccessFailed": "Could not update canvas writing permission for this agent.",
       "allowMemberGroups": "Specific member groups",
@@ -460,6 +461,10 @@
       "confirmBody": "This agent will be able to read what people in this room are typing before they send it, including half-finished activity answers. Everyone here will see a notice that it can. Only give this to an agent you would be comfortable telling your students about.",
       "confirmBodyUndisclosed": "This agent will be able to read what people in this room are typing before they send it, including half-finished activity answers. This room currently does NOT tell them it is happening. Nobody in the room will know.",
       "confirmAction": "Give permission"
+    },
+    "gameSeat": {
+      "label": "Plays in games",
+      "help": "Seats this agent in game rounds of activity types that allow agent players, after the people in the room. A round already running keeps its seats."
     },
     "system": {
       "activityStarted": "Activity \"{name}\" started",
