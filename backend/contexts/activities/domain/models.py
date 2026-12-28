@@ -1009,6 +1009,9 @@ class RoomActivityState:
     room_group: bool = False
     #: The running game of a game type; ``None`` for every other activity.
     game: RoomGameState | None = None
+    #: While no round runs, the agents the room creator seated in game rounds
+    #: ([R30.58]), so an agent counting seats before a game knows they take some.
+    seated_agents: tuple[uuid.UUID, ...] = ()
 
 
 #: [R30.46] bounds, mirrored by the 0106 CHECKs.

@@ -646,16 +646,28 @@ def _assemble(head: list[str], sections: list[tuple[str, list[str]]], dropped: i
     return "\n".join(lines)
 
 
+def _seated_agents_line(seated: tuple[uuid.UUID, ...], reader_id: uuid.UUID | None) -> list[str]:
+    """Who besides the connected people will take a seat in the next game ([R30.58])."""
+    if not seated:
+        return []
+    you = " You are one of them." if reader_id in seated else ""
+    return [
+        f"Agent seats: {len(seated)} agent(s) seated by the room creator take a seat in the next "
+        "game round of a type that allows agent seats, alongside the connected people, and count "
+        f"toward its seat total.{you}"
+    ]
+
+
 def render_activity_state(
     state: RoomActivityState, *, group_names: Mapping[uuid.UUID, str], reader_id: uuid.UUID | None = None
 ) -> str:
     """Render ``[Activity state]`` within its row and token bounds ([R30.44])."""
     head = [STATE_HEADER, _STATE_PREAMBLE]
     if state.activation is None:
-        return "\n".join([*head, STATE_NEVER_RUN])
+        return "\n".join([*head, STATE_NEVER_RUN, *_seated_agents_line(state.seated_agents, reader_id)])
     head.append(_activity_line(state.activation, state.activity_type, room_group=state.room_group))
     if state.activation.status is not ActivationStatus.ACTIVE:
-        return "\n".join(head)
+        return "\n".join([*head, *_seated_agents_line(state.seated_agents, reader_id)])
     if state.activation.brief:
         head.append(_brief_line(state.activation.brief))
     if state.observed_at is not None:
