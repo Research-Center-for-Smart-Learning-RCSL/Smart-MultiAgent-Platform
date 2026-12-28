@@ -33,8 +33,10 @@ from contexts.agents.application.runtime.game_tools import (
     resolve_game_seat,
 )
 from contexts.agents.domain.models import Agent
+from contexts.conversation.application.access import RoomAccess
 from contexts.conversation.application.chatroom_service import ChatroomService
 from contexts.conversation.domain.models import ChatroomAgentRole, PeerReplyReview
+from shared_kernel.auth.permissions import Role
 
 _DB = cast(AsyncSession, object())
 
@@ -421,3 +423,101 @@ class TestGameSeatSwitch:
         assert await self._set(service, True) == "not_bound"
         setter.assert_not_awaited()
         assert audited == []
+
+
+class TestGameSeatRoute:
+    """AC-2 at the route: creator-gated, 404 unbound, 422 observer."""
+
+    @staticmethod
+    def _access(
+        created_by: uuid.UUID, roles: frozenset[Role] = frozenset({Role.PROJECT_MEMBER})
+    ) -> RoomAccess:
+        return RoomAccess(
+            chatroom=SimpleNamespace(
+                created_by_user_id=created_by,
+                allow_project_owners_only=False,
+                allow_project_members=True,
+                allow_member_groups=False,
+                allow_org_members=False,
+                allow_guest_links=True,
+            ),
+            project_id=uuid.uuid4(),
+            roles=roles,
+            is_guest=False,
+        )
+
+    async def _call(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        access: RoomAccess,
+        caller: uuid.UUID,
+        result: str,
+        plays: bool = True,
+    ) -> tuple[list[dict[str, Any]], list[uuid.UUID]]:
+        import app.api.v1.chatrooms as chatrooms_mod
+
+        calls: list[dict[str, Any]] = []
+        emitted: list[uuid.UUID] = []
+
+        async def _resolve(_db: Any, *, principal: Any, chatroom_id: Any) -> RoomAccess:
+            return access
+
+        class _Facade:
+            def __init__(self, _db: Any) -> None: ...
+
+            async def set_agent_game_seat(self, **kw: Any) -> str:
+                calls.append(kw)
+                return result
+
+        async def _emit(_db: Any, chatroom_id: uuid.UUID, **_kw: Any) -> None:
+            emitted.append(chatroom_id)
+
+        monkeypatch.setattr(chatrooms_mod, "resolve_room_access", _resolve)
+        monkeypatch.setattr(chatrooms_mod, "ConversationFacade", _Facade)
+        monkeypatch.setattr(chatrooms_mod, "_emit_chatroom_updated", _emit)
+        await chatrooms_mod.patch_chatroom_agent_game_seat(
+            chatrooms_mod.AgentGameSeatIn(plays_games=plays),
+            chatroom_id=_ROOM,
+            agent_id=_AGENT,
+            ctx=cast(Any, SimpleNamespace(actor_ip=None, request_id=None)),
+            principal=cast(Any, SimpleNamespace(user_id=caller, is_admin=False)),
+            db=cast(AsyncSession, SimpleNamespace(commit=AsyncMock())),
+        )
+        return calls, emitted
+
+    async def test_the_creator_seats_an_agent_and_the_room_is_refreshed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls, emitted = await self._call(
+            monkeypatch, access=self._access(_ACTOR), caller=_ACTOR, result="written"
+        )
+        assert calls[0]["plays"] is True
+        assert calls[0]["agent_id"] == _AGENT
+        assert calls[0]["actor_user_id"] == _ACTOR
+        assert emitted == [_ROOM]
+
+    async def test_an_unchanged_switch_refreshes_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _, emitted = await self._call(
+            monkeypatch, access=self._access(_ACTOR), caller=_ACTOR, result="unchanged"
+        )
+        assert emitted == []
+
+    async def test_a_non_creator_is_refused_before_anything_is_written(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from contexts.conversation.domain.errors import NotRoomCreator
+
+        owner = self._access(uuid.uuid4(), roles=frozenset({Role.PROJECT_OWNER}))
+        with pytest.raises(NotRoomCreator):
+            await self._call(monkeypatch, access=owner, caller=uuid.uuid4(), result="written")
+
+    @pytest.mark.parametrize(("result", "status"), [("not_bound", 404), ("observer", 422)])
+    async def test_refusals_map_to_their_status(
+        self, monkeypatch: pytest.MonkeyPatch, result: str, status: int
+    ) -> None:
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as excinfo:
+            await self._call(monkeypatch, access=self._access(_ACTOR), caller=_ACTOR, result=result)
+        assert excinfo.value.status_code == status
