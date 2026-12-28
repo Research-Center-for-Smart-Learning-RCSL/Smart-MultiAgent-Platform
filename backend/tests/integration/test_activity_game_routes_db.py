@@ -1001,10 +1001,13 @@ class TestNothingPrivateLeaves:
                 "a participant read showed the pile"
             )
 
+        # Agents are shown every rack too ([R30.58] Q-6), but never the pile.
+        assert not [v for v in pile_only if v in state_block], "the agent state block showed the pile"
+
         non_viewer = [
             (name, text)
             for name, text in transcripts
-            if name in {"audit", "moves", "submissions", "state block", "export", "export submissions"}
+            if name in {"audit", "moves", "submissions", "export", "export submissions"}
         ]
         assert non_viewer
         for name, text in non_viewer:
@@ -1327,8 +1330,13 @@ class TestAgentSeat:
         self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
     ) -> None:
         stored = await _stored(sessionmaker, room)
-        assert [s.subject_id for s in stored.seats] == [*sorted(room.guests[:2]), self._AGENT]
-        assert [s.is_agent for s in stored.seats] == [False, False, True]
+        # The seed shuffles seat order, so the agent may sit anywhere.
+        assert sorted(s.subject_id for s in stored.seats) == sorted([*room.guests[:2], self._AGENT])
+        assert {s.subject_id: s.is_agent for s in stored.seats} == {
+            room.guests[0]: False,
+            room.guests[1]: False,
+            self._AGENT: True,
+        }
         async with sessionmaker() as session:
             kinds = (
                 (
@@ -1346,35 +1354,53 @@ class TestAgentSeat:
 
         response = await _call(sessionmaker, room.guest(room.guests[0]), "GET", room.url)
         assert response.status_code == 200, response.text
-        assert [seat["is_agent"] for seat in response.json()["seats"]] == [False, False, True]
+        assert [seat["is_agent"] for seat in response.json()["seats"]] == [s.is_agent for s in stored.seats]
 
     async def test_the_agents_turn_is_due_and_its_move_is_recorded_as_the_agents(
         self, sessionmaker: async_sessionmaker[AsyncSession], room: GameRoom
     ) -> None:
-        for version in range(2):
+        # Seat order is shuffled, so play until both people have moved and the turn is
+        # the agent's again; an agent move before that goes through the facade too.
+        version, human_draws, agent_draws = 0, 0, 0
+        while True:
             stored = await _stored(sessionmaker, room)
-            response = await _call(
-                sessionmaker,
-                room.guest(_mover(stored)),
-                "POST",
-                f"{room.url}/draws",
-                {"base_version": version},
-            )
-            assert response.status_code == 200, response.text
+            mover = _mover(stored)
+            if mover == self._AGENT:
+                async with sessionmaker() as session:
+                    due = await ActivitiesFacade(session).game_turn_due(room.chatroom_id)
+                    assert due is not None
+                    assert due.agent_id == self._AGENT
+                    assert due.version == version
+                    if human_draws >= 2:
+                        break
+                    await ActivitiesFacade(session).draw_game(
+                        chatroom_id=room.chatroom_id, subject_id=self._AGENT, base_version=version
+                    )
+                    await session.commit()
+                agent_draws += 1
+            else:
+                response = await _call(
+                    sessionmaker, room.guest(mover), "POST", f"{room.url}/draws", {"base_version": version}
+                )
+                assert response.status_code == 200, response.text
+                async with sessionmaker() as session:
+                    due = await ActivitiesFacade(session).game_turn_due(room.chatroom_id)
+                # Due exactly when the turn has passed to the agent.
+                assert (due is not None) == (_mover(await _stored(sessionmaker, room)) == self._AGENT)
+                human_draws += 1
+            version += 1
 
         async with sessionmaker() as session:
-            due = await ActivitiesFacade(session).game_turn_due(room.chatroom_id)
-            assert due is not None
-            assert due.agent_id == self._AGENT
-            assert due.version == 2
             await ActivitiesFacade(session).draw_game(
-                chatroom_id=room.chatroom_id, subject_id=self._AGENT, base_version=2
+                chatroom_id=room.chatroom_id, subject_id=self._AGENT, base_version=version
             )
             await session.commit()
+        agent_draws += 1
 
         rows = await _submissions(sessionmaker, room)
-        assert [r.producer_kind for r in rows] == ["guest", "guest", "agent"]
-        assert rows[-1].producer_user_id == self._AGENT
+        kinds = sorted(r.producer_kind for r in rows)
+        assert kinds == sorted(["guest"] * human_draws + ["agent"] * agent_draws)
+        assert {r.producer_user_id for r in rows if r.producer_kind == "agent"} == {self._AGENT}
         async with sessionmaker() as session:
             assert await ActivitiesFacade(session).game_turn_due(room.chatroom_id) is None
             aggregates = await ActivitySubmissionRepository(session).round_aggregates(
@@ -1394,12 +1420,12 @@ class TestAgentSeat:
             counted, attempts, _truncated = await ActivitySubmissionRepository(session).attempt_summary_rows(
                 chatroom_id=room.chatroom_id, activity_type_id=None, limit=50
             )
-        assert aggregates[0].valid_count == 2
-        assert sum(b.count for b in buckets) == 2
+        assert aggregates[0].valid_count == human_draws
+        assert sum(b.count for b in buckets) == human_draws
         assert {s.subject_id for s in subjects[room.activation_id]} == set(room.guests[:2])
         # The agent's seat is no participant in the class progress or attempt tables.
         assert completed + in_progress == 2
-        assert counted == 2
+        assert counted == human_draws
         assert len(attempts) == 2
 
     async def test_the_agent_view_shows_every_hand(

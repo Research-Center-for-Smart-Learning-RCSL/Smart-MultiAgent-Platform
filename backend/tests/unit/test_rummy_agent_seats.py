@@ -5,6 +5,7 @@ Spec: docs/tasks/2026-12-28-chinese-rummy-phase4-agent-seats/spec.md.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from types import SimpleNamespace
@@ -177,7 +178,7 @@ def _tools(
     tools = build_game_tools(
         _DB,
         agent=cast(Agent, SimpleNamespace(id=_AGENT)),
-        seat=GameSeat(chatroom_id=_ROOM, agent_id=_AGENT, placement=placement),
+        seat=GameSeat(chatroom_id=_ROOM, agent_id=_AGENT, placement=placement, activation_id=_ACT),
         propose_only=propose_only,
         proposal_sink=proposals,
     )
@@ -187,7 +188,7 @@ def _tools(
 class TestSeatResolution:
     async def test_only_the_agent_holding_the_turn_gets_a_seat(self, facade: _Facade) -> None:
         seat = await resolve_game_seat(_DB, chatroom_id=_ROOM, agent_id=_AGENT)
-        assert seat == GameSeat(chatroom_id=_ROOM, agent_id=_AGENT, placement=True)
+        assert seat == GameSeat(chatroom_id=_ROOM, agent_id=_AGENT, placement=True, activation_id=_ACT)
         other = await resolve_game_seat(_DB, chatroom_id=_ROOM, agent_id=uuid.uuid4())
         assert other is None
         assert await resolve_game_seat(_DB, chatroom_id=None, agent_id=_AGENT) is None
@@ -259,6 +260,23 @@ class TestDirectMove:
         assert fragment in result.content
         assert moves.committed == 0
         assert moves.broadcast == []
+
+    async def test_a_round_replaced_during_the_turn_is_not_the_seats_round(
+        self, facade: _Facade, moves: _Moves, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The turn started or ended a round itself: its session holds that round's
+        # locks, so a move must refuse before opening a session of its own.
+        tools, _ = _tools()
+        original = facade.game_turn_due
+
+        async def _other_round(chatroom_id: uuid.UUID) -> GameTurnDue | None:
+            due = await original(chatroom_id)
+            return None if due is None else dataclasses.replace(due, activation_id=uuid.uuid4())
+
+        monkeypatch.setattr(facade, "game_turn_due", _other_round)
+        assert (await tools[DRAW_TOOL].invoke({})).is_error
+        assert facade.draws == []
+        assert moves.committed == 0
 
     async def test_not_holding_the_turn_writes_nothing(self, facade: _Facade, moves: _Moves) -> None:
         facade.holder = uuid.uuid4()

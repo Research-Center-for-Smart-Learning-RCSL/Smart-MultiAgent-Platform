@@ -24,9 +24,9 @@ and the room is told and the next seated agent woken as soon as it commits.
 
 The move's session must never need a lock the turn's session holds, or the turn
 waits on itself until the statement timeout. The turn's session locks the game's
-rows only when the same turn starts or ends a round: after an end the seat is no
-longer on turn, and a new round's first seat is always a person's (the roster puts
-the people first), so neither reaches a move.
+rows only when the same turn starts or ends a round, so the seat is pinned to the
+round that was running when the turn began: once that round is ended or replaced,
+even uncommitted in this turn, the tools refuse before opening a session.
 """
 
 from __future__ import annotations
@@ -134,6 +134,8 @@ class GameSeat:
     chatroom_id: uuid.UUID
     agent_id: uuid.UUID
     placement: bool
+    #: The round the seat belongs to; a move in any other round is refused.
+    activation_id: uuid.UUID
 
 
 async def resolve_game_seat(
@@ -151,7 +153,12 @@ async def resolve_game_seat(
         due = await ActivitiesFacade(db).game_turn_due(chatroom_id)
         if due is None or due.agent_id != agent_id:
             return None
-        return GameSeat(chatroom_id=chatroom_id, agent_id=agent_id, placement=due.placement)
+        return GameSeat(
+            chatroom_id=chatroom_id,
+            agent_id=agent_id,
+            placement=due.placement,
+            activation_id=due.activation_id,
+        )
     except Exception:
         logger.warning(
             "game seat resolution failed for agent %s in room %s; offering no game tools",
@@ -306,7 +313,7 @@ def build_game_tools(
         from contexts.activities.interfaces.facade import ActivitiesFacade
 
         due = await ActivitiesFacade(db).game_turn_due(seat.chatroom_id)
-        if due is None or due.agent_id != agent.id:
+        if due is None or due.agent_id != agent.id or due.activation_id != seat.activation_id:
             return None
         return due.version
 

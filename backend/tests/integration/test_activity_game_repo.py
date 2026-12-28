@@ -542,7 +542,7 @@ class TestResearchExport:
         assert game.activation_id == table.activation_id
         assert game.status == "active"
         assert (game.end_reason, game.finished_at) == (None, None)
-        assert game.seats == tuple((uid, False) for uid in table.users)
+        assert game.seats == tuple((uid, "user") for uid in table.users)
         assert game.lexicon_version == "fixture-1"
         assert game.config["turn_seconds"] == 60
         assert [(m.n, m.seat, m.kind, m.automatic, m.placed) for m in game.moves] == [
@@ -573,7 +573,7 @@ class TestResearchExport:
             await session.commit()
         async with sessionmaker() as session:
             (game,) = await GameRepository(session).list_for_research_export(chatroom_ids=[table.room])
-        assert game.seats == (None, *((uid, False) for uid in table.users[1:]))
+        assert game.seats == (None, *((uid, "user") for uid in table.users[1:]))
 
     async def test_the_type_key_names_the_game(
         self, sessionmaker: async_sessionmaker[AsyncSession], table: _Table
