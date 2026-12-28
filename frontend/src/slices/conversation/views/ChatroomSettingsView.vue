@@ -46,6 +46,7 @@ import GuestBansCard from '../components/GuestBansCard.vue'
 import AgentActivityControl from '../components/AgentActivityControl.vue'
 import AgentCanvasAccess from '../components/AgentCanvasAccess.vue'
 import AgentDraftAccess from '../components/AgentDraftAccess.vue'
+import AgentGameSeat from '../components/AgentGameSeat.vue'
 import AgentClassroomRole from '../components/AgentClassroomRole.vue'
 import AgentBubbleColorPicker from '../components/AgentBubbleColorPicker.vue'
 import RoomWakeupPanel from '../components/RoomWakeupPanel.vue'
@@ -862,23 +863,12 @@ watchEffect(() => {
               @save="(granted) => onSetDraftAccess(agent.id, granted)"
             />
             <!-- Game seats ([R30.58]): creator-only, never for an observer. -->
-            <div
+            <AgentGameSeat
               v-if="isCreator && agent.role !== 'observer' && agent.plays_games !== undefined"
-              class="agent-game-seat"
-            >
-              <SToggle
-                :model-value="agent.plays_games"
-                size="sm"
-                :disabled="bindingBusy"
-                data-testid="agent-game-seat"
-                @update:model-value="(plays: boolean) => onSetGameSeat(agent.id, plays)"
-              >
-                {{ t('conversation.gameSeat.label') }}
-              </SToggle>
-              <p class="access-row__desc">
-                {{ t('conversation.gameSeat.help') }}
-              </p>
-            </div>
+              :agent="agent"
+              :busy="bindingBusy"
+              @save="(plays) => onSetGameSeat(agent.id, plays)"
+            />
             <AgentCanvasAccess
               v-if="isCreator"
               :agent="agent"
@@ -1163,11 +1153,5 @@ watchEffect(() => {
   justify-content: space-between;
   gap: var(--space-4);
   padding: var(--space-3) 0;
-}
-.agent-game-seat {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  align-items: flex-start;
 }
 </style>

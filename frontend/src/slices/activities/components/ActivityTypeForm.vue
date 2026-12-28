@@ -341,9 +341,10 @@ watch(mcpAgentId, () => {
   if (!hydrating.value) mcpBindingId.value = ''
 })
 
-// The one game rule this form edits ([R30.50]). Game types are installed from a
-// course, not built here, so the switch exists only when editing a component game,
-// and the rest of the stored game config is sent back untouched.
+// The game rules this form edits: placement ([R30.50], component games only) and
+// agent seats ([R30.58], any game). Game types are installed from a course, not
+// built here, so the switches exist only when editing a game type, and the rest of
+// the stored game config is sent back untouched.
 const gameConfig = computed(() => props.editType?.game_config ?? null)
 const componentGame = computed(() => {
   const game = gameConfig.value
