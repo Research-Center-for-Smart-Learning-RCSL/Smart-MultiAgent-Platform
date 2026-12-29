@@ -636,6 +636,7 @@ _WAKE_REASONS: Mapping[str, str] = {
     "class_start": "the class starting",
     "activity_deadline": "the activity's time limit",
     "all_submitted": "every connected participant having submitted",
+    "game_end": "the game ending",
     "submission_received": "new activity submissions",
     "game_turn": "your turn in the game",
 }

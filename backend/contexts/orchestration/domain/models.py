@@ -261,7 +261,8 @@ class ClassStartTrigger:
 EXPLICIT_TRIGGERS: Final[frozenset[str]] = frozenset({"mention", "release"})
 
 # [R15.27], [R15.28]: wakes the platform raises from its own facts (the class
-# starting, a deadline, every connected participant having submitted). Unlike an
+# starting, a deadline, every connected participant having submitted, a game
+# ending by play). Unlike an
 # explicit call they still need a live binding, but like one they bypass autostop
 # and are not counted: each fires at most once per class or activation.
 # [R30.58]: a seated agent's game turn has started. Addressed to that one binding,
@@ -269,7 +270,14 @@ EXPLICIT_TRIGGERS: Final[frozenset[str]] = frozenset({"mention", "release"})
 GAME_TURN_TRIGGER: Final = "game_turn"
 
 PLATFORM_TRIGGERS: Final[frozenset[str]] = frozenset(
-    {"class_start", "activity_deadline", "all_submitted", "submission_received", GAME_TURN_TRIGGER}
+    {
+        "class_start",
+        "activity_deadline",
+        "all_submitted",
+        "game_end",
+        "submission_received",
+        GAME_TURN_TRIGGER,
+    }
 )
 
 

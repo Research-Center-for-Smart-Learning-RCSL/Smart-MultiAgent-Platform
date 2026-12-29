@@ -851,6 +851,19 @@ class ActivitiesFacade:
 
     # -- Sessions -----------------------------------------------------------
 
+    async def claim_game_end(self, chatroom_id: uuid.UUID) -> PlatformActivityEvent | None:
+        """Claim and audit the running round's game-end fact, if its game ended by play.
+
+        Read as stored, like :meth:`game_turn_due`: the callers run right after the
+        commit that finished the game.
+        """
+        view = await self._games.peek(chatroom_id=chatroom_id)
+        if view is None or view.status is GameStatus.ACTIVE:
+            return None
+        return await PlatformActivityEvents(self._db).claim_game_end(
+            chatroom_id=chatroom_id, activation_id=view.activation_id, reason=view.end_reason
+        )
+
     async def game_turn_due(self, chatroom_id: uuid.UUID) -> GameTurnDue | None:
         """The running game's turn when an agent seat holds it, else ``None`` ([R30.58]).
 

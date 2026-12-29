@@ -447,6 +447,7 @@ class TestGameTurnWake:
         monkeypatch.setattr(platform_wakes, "ActivitiesFacade", _Acts)
         monkeypatch.setattr(platform_wakes, "OrchestrationFacade", _Orch)
         monkeypatch.setattr(platform_wakes, "enqueue", _enqueue)
+        monkeypatch.setattr(platform_wakes, "dispatch_game_end", AsyncMock(return_value=False))
         queued = await platform_wakes.dispatch_game_turn(_DB, _ROOM)
         assert queued is bool(calls)
         return calls

@@ -60,6 +60,7 @@ class TestConfig:
             "class_start",
             "activity_deadline",
             "all_submitted",
+            "game_end",
             "submission_received",
             "game_turn",
         } == PLATFORM_TRIGGERS

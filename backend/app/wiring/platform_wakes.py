@@ -28,6 +28,7 @@ _log = logging.getLogger(__name__)
 TRIGGER_CLASS_START = "class_start"
 TRIGGER_ACTIVITY_DEADLINE = "activity_deadline"
 TRIGGER_ALL_SUBMITTED = "all_submitted"
+TRIGGER_GAME_END = "game_end"
 TRIGGER_SUBMISSION_RECEIVED = "submission_received"
 TRIGGER_GAME_TURN = GAME_TURN_TRIGGER
 
@@ -188,16 +189,38 @@ def _game_turn_notice(due: GameTurnDue) -> str:
     )
 
 
+async def dispatch_game_end(db: AsyncSession, chatroom_id: uuid.UUID) -> bool:
+    """Claim the running round's game-end fact once its game has ended by play,
+    then wake the granted teachers to wrap up ([R15.28]).
+
+    Best-effort and post-commit like :func:`dispatch_all_submitted`, and commits
+    the session it is given. True when this call claimed the fact.
+    """
+    try:
+        event = await ActivitiesFacade(db).claim_game_end(chatroom_id)
+        await db.commit()
+        if event is None:
+            return False
+        await wake_for_activity_event(db, event, TRIGGER_GAME_END)
+        return True
+    except Exception:
+        await db.rollback()
+        _log.warning("game end check failed for room %s", chatroom_id, exc_info=True)
+        return False
+
+
 async def dispatch_game_turn(db: AsyncSession, chatroom_id: uuid.UUID) -> bool:
-    """Wake the seated agent whose game turn has just started ([R30.58]).
+    """Wake the seated agent whose game turn has just started ([R30.58]), or, when
+    the move ended the game, the granted teachers (:func:`dispatch_game_end`).
 
     Post-commit and best-effort: the move that passed the turn stands whatever
     happens here. One job per game version, so every caller that moved the turn
-    can call this without coordinating. True when a wake was queued.
+    can call this without coordinating. True when a turn wake was queued.
     """
     try:
         due = await ActivitiesFacade(db).game_turn_due(chatroom_id)
         if due is None:
+            await dispatch_game_end(db, chatroom_id)
             return False
         current = await OrchestrationFacade(db).room_wakeup(agent_id=due.agent_id, room_id=chatroom_id)
         if current is None or current.is_observer:
@@ -248,12 +271,14 @@ __all__ = [
     "TRIGGER_ACTIVITY_DEADLINE",
     "TRIGGER_ALL_SUBMITTED",
     "TRIGGER_CLASS_START",
+    "TRIGGER_GAME_END",
     "TRIGGER_GAME_TURN",
     "TRIGGER_SUBMISSION_RECEIVED",
     "check_all_submitted",
     "check_game_turn",
     "check_submission_received",
     "dispatch_all_submitted",
+    "dispatch_game_end",
     "dispatch_game_turn",
     "dispatch_submission_received",
     "enqueue_platform_wake",
