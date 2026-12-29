@@ -1,9 +1,10 @@
 """The activity facts the platform wakes a room's teacher for ([R15.28]).
 
-A deadline reached and every connected participant having submitted are each
-claimed once per activation by a guarded UPDATE, audited here, and returned for
-the caller to enqueue after its commit; this context never enqueues a turn. A
-valid submission is the third, debounced by the caller into a window.
+A deadline reached, every connected participant having submitted, and a game
+ended by play are each claimed once per activation by a guarded UPDATE, audited
+here, and returned for the caller to enqueue after its commit; this context never
+enqueues a turn. A valid submission is the fourth, debounced by the caller into a
+window.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contexts.activities.application.activation_notice import display_name
+from contexts.activities.domain.game import EndReason
 from contexts.activities.domain.group_consent import is_individual_type
 from contexts.activities.domain.models import (
     ActivationStatus,
@@ -40,6 +42,19 @@ def deadline_notice(activity_type: ActivityType | None) -> str:
 def completion_notice(activity_type: ActivityType | None, connected: int) -> str:
     return (
         f"Every connected participant ({connected}) has a valid submission to {_quoted_name(activity_type)}."
+    )
+
+
+_GAME_END_REASONS: dict[EndReason, str] = {
+    EndReason.ALL_RACKS_EMPTY: "every rack is empty",
+    EndReason.STALLED: "no one could play and the pile ran out",
+}
+
+
+def game_end_notice(activity_type: ActivityType | None, reason: EndReason) -> str:
+    return (
+        f"The game in {_quoted_name(activity_type)} has ended: {_GAME_END_REASONS[reason]}. "
+        "The activity is still running."
     )
 
 
@@ -168,6 +183,50 @@ class PlatformActivityEvents:
             notice=completion_notice(activity_type, progress.connected),
         )
 
+    async def claim_game_end(
+        self, *, chatroom_id: uuid.UUID, activation_id: uuid.UUID, reason: EndReason | None
+    ) -> PlatformActivityEvent | None:
+        """The game-end event, once, when a round's game ended by play ([R15.28]).
+
+        A game that ran out of time is left to the deadline wake, which fires for
+        the same moment. A game type never claims the all-submitted wake, so its
+        ``completion_notified_at`` is free to hold this claim instead.
+        """
+        if reason not in _GAME_END_REASONS:
+            return None
+        activation = await self._activations.get(activation_id)
+        if (
+            activation is None
+            or activation.chatroom_id != chatroom_id
+            or activation.status is not ActivationStatus.ACTIVE
+            or activation.completion_notified_at is not None
+        ):
+            return None
+        activity_type = await self._types.get(activation.activity_type_id)
+        if activity_type is None or not activity_type.is_game:
+            return None
+        if not await self._activations.claim_completion(activation_id):
+            return None
+        await audit.emit(
+            self._db,
+            audit.AuditEvent(
+                action="activity.game_end_notified",
+                resource_type="activity_activation",
+                resource_id=activation_id,
+                metadata={
+                    "chatroom_id": str(chatroom_id),
+                    "activity_type_id": str(activation.activity_type_id),
+                    "end_reason": reason.value,
+                },
+            ),
+        )
+        return PlatformActivityEvent(
+            chatroom_id=chatroom_id,
+            activation_id=activation_id,
+            activity_type_id=activation.activity_type_id,
+            notice=game_end_notice(activity_type, reason),
+        )
+
     async def submission_window_event(
         self, *, chatroom_id: uuid.UUID, activation_id: uuid.UUID, window_started_at: dt.datetime
     ) -> PlatformActivityEvent | None:
@@ -206,5 +265,6 @@ __all__ = [
     "PlatformActivityEvents",
     "completion_notice",
     "deadline_notice",
+    "game_end_notice",
     "submission_notice",
 ]

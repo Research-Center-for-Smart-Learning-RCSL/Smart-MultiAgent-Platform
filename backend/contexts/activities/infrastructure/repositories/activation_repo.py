@@ -239,7 +239,8 @@ class ActivationRepository:
         return [_row_to_activation(r) for r in rows]
 
     async def claim_completion(self, activation_id: uuid.UUID) -> bool:
-        """Claim the one all-submitted wake of an active round ([R15.28])."""
+        """Claim the one all-submitted wake of an active round, or for a game round its
+        one game-end wake ([R15.28])."""
         result = await self._db.execute(
             t.activity_activations.update()
             .where(
