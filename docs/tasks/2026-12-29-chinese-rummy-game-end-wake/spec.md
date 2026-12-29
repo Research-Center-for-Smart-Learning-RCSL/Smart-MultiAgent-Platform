@@ -1,6 +1,6 @@
 ---
 type: feature
-status: in-progress
+status: implemented
 created: 2026-12-29
 requirements: [R15.28, R30.50]
 depends_on: []
@@ -94,15 +94,15 @@ fires at the time limit, as before. Rollback is a revert; no data migration.
 
 ## 11. Acceptance Criteria
 
-- [ ] AC-1: A game that ends with every rack empty, or stalled, in an active activation is
+- [x] AC-1: A game that ends with every rack empty, or stalled, in an active activation is
   claimed once and wakes the granted bindings with trigger `game_end` and a notice naming
   the activity and the end reason.
-- [ ] AC-2: A game that ended because time ran out, or because the activation was ended,
+- [x] AC-2: A game that ended because time ran out, or because the activation was ended,
   claims nothing; nor does an ended, foreign or already-claimed activation, or a type that
   is not a game.
-- [ ] AC-3: Every move that leaves no agent turn due checks for the game end.
-- [ ] AC-4: `game_end` is a platform trigger and has a wake reason.
-- [ ] AC-5: On staging, a three-player game that stalls is wrapped up by the teacher agent
+- [x] AC-3: Every move that leaves no agent turn due checks for the game end.
+- [x] AC-4: `game_end` is a platform trigger and has a wake reason.
+- [x] AC-5: On staging, a three-player game that stalls is wrapped up by the teacher agent
   within a minute, and the activation ends.
 
 ## 12. Test Plan
@@ -124,8 +124,22 @@ None.
 
 ## 15. Deviation Log
 
-None.
+- D-1: `backend/tests/unit/test_class_start_trigger.py` pins the exact set of platform
+  triggers; it gained `game_end`, as it gained `game_turn` in phase 4. `docs/traceability.csv`
+  was regenerated for the extended [R15.28].
 
 ## 16. Follow-ups
 
 None.
+
+## 17. Verification Record
+
+AC-1 to AC-4: `test_game_end_wake.py`, mutation-checked (dropping the end check from
+`dispatch_game_turn`, the end-reason filter, the game-type check, or `game_end` from the
+platform triggers each fails a test); backend unit suite 13558 passed; CI green on PR #357.
+AC-5: deployed to staging at `59f0fa80` on 2026-12-29 and run with three scripted guests in
+room `00177e48`. The teacher agent started the word game; the game stalled at 05:44:14,
+audited as `activity.game_finished` and `activity.game_end_notified` with end reason
+`stalled` in the same second; the worker ran one `game_end` wake; the teacher agent ended
+the activation at 05:44:16 and posted its review at 05:44:18. Before the change the same
+room waited from 03:22 to 03:41 for the deadline wake.
